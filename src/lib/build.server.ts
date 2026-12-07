@@ -86,8 +86,6 @@ async function callModel(
       if (ev.type === "response.output_text.delta") {
         text += ev.delta;
         onDelta(ev.delta);
-      } else if (ev.type === "response.failed") {
-        throw new Error("MODEL_FAILED");
       }
     }
     return text;
