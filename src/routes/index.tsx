@@ -91,7 +91,7 @@ function Index() {
           </div>
           <div className="mt-10 rounded-2xl bg-navy p-6 text-navy-foreground sm:p-8">
             <p className="label-mono opacity-70">Promo khusus pengguna baru</p>
-            <p className="mt-2 font-display text-3xl font-extrabold sm:text-4xl">GPT-6 ASTRA — RP270.000</p>
+            <p className="mt-2 font-display text-3xl font-extrabold sm:text-4xl">GPT-6 ASTRA — RP275.000</p>
             <p className="mt-1 text-sm opacity-80">Khusus pengguna baru. Pembelian belum bisa dilakukan di sini karena pembayaran belum terhubung.</p>
           </div>
         </section>

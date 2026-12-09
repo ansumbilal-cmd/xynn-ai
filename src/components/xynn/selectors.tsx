@@ -27,7 +27,7 @@ export function SelectionBox({ layoutId, label }: { layoutId: string; label?: st
   );
 }
 
-export const MODEL_ICONS: Record<ModelId, LucideIcon> = { astra: Sparkles, gemini: Gem };
+export const MODEL_ICONS: Record<ModelId, LucideIcon> = { astra: Sparkles, gemini: Gem, sonnet: Brain, opus: Workflow };
 export const MODE_ICONS: Record<ModeId, LucideIcon> = {
   auto: Wand2,
   fast: Zap,

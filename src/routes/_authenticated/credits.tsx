@@ -7,7 +7,7 @@ import { AppNav } from "@/components/xynn/AppNav";
 import { CountUp } from "@/components/xynn/charts";
 import { todayUtc, transactionsQuery, useCredits } from "@/components/xynn/data";
 import { supabase } from "@/integrations/supabase/client";
-import { DAILY_BONUS, MODELS, NEW_USER_BONUS } from "@/lib/catalog";
+import { MODELS, NEW_USER_BONUS } from "@/lib/catalog";
 
 export const Route = createFileRoute("/_authenticated/credits")({
   head: () => ({ meta: [{ title: "Kredit — XYNN AI" }, { name: "description", content: "Saldo, bonus, dan riwayat kredit XYNN AI." }] }),
@@ -27,7 +27,7 @@ function Credits() {
       if (error) throw error;
     },
     onSuccess: () => {
-      toast.success(`+${DAILY_BONUS} kredit bonus harian.`);
+      toast.success("Bonus harian masuk ke saldo.");
       void queryClient.invalidateQueries({ queryKey: ["credits"] });
       void queryClient.invalidateQueries({ queryKey: ["transactions"] });
     },
@@ -46,7 +46,7 @@ function Credits() {
           </section>
           <section className="rounded-2xl border bg-card p-6 shadow-float">
             <p className="label-mono text-muted-foreground">Daily bonus</p>
-            <p className="mt-2 font-display text-3xl font-extrabold">+{DAILY_BONUS} kredit / hari</p>
+            <p className="mt-2 font-display text-3xl font-extrabold">Sesuai paket Anda</p>
             <Button className="mt-4" disabled={claimed || claim.isPending} onClick={() => claim.mutate()}><Gift /> {claimed ? "Sudah diklaim hari ini" : "Klaim bonus"}</Button>
           </section>
           <section className="rounded-2xl border bg-card p-6 shadow-float">
@@ -61,7 +61,7 @@ function Credits() {
 
         <section className="rounded-2xl border border-dashed p-6">
           <p className="label-mono text-primary">Subscription · promo khusus pengguna baru</p>
-          <p className="mt-2 font-display text-3xl font-extrabold">GPT-6 ASTRA — RP270.000</p>
+          <p className="mt-2 font-display text-3xl font-extrabold">GPT-6 ASTRA — RP275.000</p>
           <p className="mt-1 text-sm text-muted-foreground">Khusus pengguna baru. Isi paket dan ketentuannya belum ditetapkan, dan pembayaran belum terhubung.</p>
           <Button className="mt-4" disabled>Not connected — pembayaran belum tersedia</Button>
         </section>
