@@ -1,7 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import { GatewayError, streamChatCompletion, streamMessage, streamResponse } from "@lovable.dev/ai-gateway";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { getMode, getModel, getTool, type BuildEvent, type FileChange, type ModeDef, type ModelDef, type RunKind, type ToolDef } from "./catalog";
+import { gameToolFor, getMode, getModel, getTool, type BuildEvent, type FileChange, type ModeDef, type ModelDef, type RunKind, type ToolDef } from "./catalog";
 import { diffStats } from "./diff";
 
 type Emit = (event: BuildEvent) => void;
@@ -17,7 +17,7 @@ const PATH_RE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,80}$/;
 const GEMINI_SLUGS = ["google/gemini-3.1-flash-lite", "google/gemini-3.8-flash", "google/gemini-4-argon", "google/gemini-4-hydrogen", "google/gemini-4-carbon"] as const;
 type GeminiSlug = (typeof GEMINI_SLUGS)[number];
 /** A running build with no sign of life for this long is treated as interrupted and refunded. */
-export const STALE_MS = 90_000;
+export const STALE_MS = 45_000;
 
 export async function verifyUser(request: Request): Promise<string | null> {
   const header = request.headers.get("authorization") ?? "";
@@ -284,8 +284,21 @@ function safeMessage(error: unknown): string {
   return "Terjadi kesalahan di server.";
 }
 
+/** Price of a chat or plan turn; the owner can change it in app_settings without a code change. */
+export async function chatCost(): Promise<number> {
+  const { data } = await supabaseAdmin.from("app_settings").select("value").eq("key", "chat_cost").maybeSingle();
+  return typeof data?.value === "number" ? data.value : 1;
+}
+
 /** Close builds whose worker died: mark them failed and give the credits back, once. */
-export async function settleStaleBuilds(userId: string): Promise<number> {
+export interface SettledBuild {
+  id: string;
+  projectId: string;
+  prompt: string;
+  kind: string;
+}
+
+export async function settleStaleBuilds(userId: string): Promise<SettledBuild[]> {
   const cutoff = new Date(Date.now() - STALE_MS).toISOString();
   const message = "Build terputus sebelum selesai. Kredit dikembalikan.";
   const { data: stale } = await supabaseAdmin
@@ -294,7 +307,7 @@ export async function settleStaleBuilds(userId: string): Promise<number> {
     .eq("user_id", userId)
     .eq("status", "running")
     .lt("heartbeat_at", cutoff)
-    .select("id, project_id, credits_charged, kind");
+    .select("id, project_id, credits_charged, kind, prompt");
   for (const b of stale ?? []) {
     if (b.credits_charged > 0) {
       await supabaseAdmin.rpc("apply_credit_delta", { _user_id: userId, _amount: b.credits_charged, _kind: "refund", _description: "Refund: build terputus", _project_id: b.project_id });
@@ -303,7 +316,7 @@ export async function settleStaleBuilds(userId: string): Promise<number> {
     await supabaseAdmin.from("project_messages").insert({ project_id: b.project_id, user_id: userId, role: "assistant", content: message, status: "error", build_id: b.id });
     if (b.kind === "build") await supabaseAdmin.from("projects").update({ status: "failed" }).eq("id", b.project_id).eq("status", "building");
   }
-  return stale?.length ?? 0;
+  return (stale ?? []).map((b) => ({ id: b.id, projectId: b.project_id, prompt: b.prompt, kind: b.kind }));
 }
 
 export interface RunInput {
@@ -397,8 +410,9 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     .maybeSingle();
   if (!project) return fail({ type: "stage", id: "model", status: "error" }, "Proyek tidak ditemukan.");
   const model = getModel(project.model);
-  const tool = getTool(project.tool_id);
-  if (!model || !tool || tool.kind === "soon") return fail({ type: "stage", id: "model", status: "error" }, "Model atau tool ini belum terhubung.");
+  const picked = getTool(project.tool_id);
+  if (!model || !picked || picked.kind === "soon") return fail({ type: "stage", id: "model", status: "error" }, "Model atau tool ini belum terhubung.");
+  let tool: ToolDef = picked;
   const access = await resolveAccess(input.userId);
   if (!modelAllowed(access.models, model.id)) {
     return fail({ type: "stage", id: "model", status: "error" }, `${model.name} hanya tersedia mulai paket ${model.plan}. Paket Anda: ${access.planName}. Ganti model ke Google Gemini atau upgrade paket.`);
@@ -416,9 +430,8 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
   const { count: running } = await supabaseAdmin.from("builds").select("id", { count: "exact", head: true }).eq("user_id", input.userId).eq("status", "running");
   if ((running ?? 0) > 0) return fail({ type: "stage", id: "mode", status: "error" }, "Masih ada proses AI lain yang berjalan di akun Anda. Tunggu sampai selesai.");
 
-  const { data: setting } = await supabaseAdmin.from("app_settings").select("value").eq("key", "chat_cost").maybeSingle();
-  const chatCost = typeof setting?.value === "number" ? setting.value : 1;
-  const cost = input.kind === "build" ? mode.cost : chatCost;
+  const chatPrice = await chatCost();
+  const cost = input.kind === "build" ? mode.cost : chatPrice;
   send({ type: "stage", id: "mode", status: "done", detail: input.kind === "build" ? `${mode.name} — ${mode.applied}` : `${input.kind === "chat" ? "Chat" : "Plan"} — hanya teks, file tidak diubah.` });
 
   // Charge before any model call; refunded if the turn fails.
@@ -465,6 +478,14 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     const { data: existing } = await supabaseAdmin.from("project_files").select("path, content").eq("project_id", project.id).order("path");
     const files: BuildFile[] = existing ?? [];
     const size = files.reduce((n, f) => n + f.content.length, 0);
+
+    // The request decides 2D or 3D, not the tool picked on the form.
+    const routed = input.kind === "build" ? getTool(gameToolFor(tool.id, input.prompt, files.length > 0)) : undefined;
+    if (routed && routed.id !== tool.id) {
+      tool = routed;
+      await supabaseAdmin.from("projects").update({ tool_id: routed.id, category: routed.category }).eq("id", project.id);
+      send({ type: "log", text: `Permintaan Anda menyebut ${routed.id === "game-2d" ? "2D" : "3D"}, jadi proyek ini dikerjakan dengan ${routed.name}.` });
+    }
 
     if (input.kind !== "build") {
       send({ type: "stage", id: "analysis", status: "done", detail: `${files.length} file (${size.toLocaleString("id-ID")} karakter) dibaca.` });
@@ -532,11 +553,11 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     const question = parseSection(text, "ASK");
     if (produced.length === 0 && question) {
       // The model asked instead of building: charge the chat price only.
-      const back = cost - chatCost;
+      const back = cost - chatPrice;
       if (back > 0) {
         const { data, error } = await supabaseAdmin.rpc("apply_credit_delta", { _user_id: input.userId, _amount: back, _kind: "refund", _description: "Refund: AI bertanya dulu, belum membangun", _project_id: project.id });
         if (!error) {
-          charged = chatCost;
+          charged = chatPrice;
           send({ type: "balance", balance: data });
         }
       }

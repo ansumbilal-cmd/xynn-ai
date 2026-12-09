@@ -51,13 +51,14 @@ export function ModelBadge({ id, className }: { id: ModelId; className?: string 
   );
 }
 
-export function ModelSelector({ value, onChange }: { value: ModelId; onChange: (id: ModelId) => void }) {
+export function ModelSelector({ value, onChange, allowed }: { value: ModelId; onChange: (id: ModelId) => void; allowed?: string[] | undefined }) {
   const group = useId();
   return (
     <div className="grid gap-3 sm:grid-cols-2" role="radiogroup" aria-label="AI Model">
       {MODELS.map((m) => {
         const selected = m.id === value;
         const costs = m.modes.map((x) => x.cost);
+        const locked = allowed !== undefined && !allowed.includes(m.id);
         return (
           <motion.div
             key={m.id}
@@ -71,9 +72,13 @@ export function ModelSelector({ value, onChange }: { value: ModelId; onChange: (
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="truncate text-base font-bold">{m.name}</h3>
-                  <span className="label-mono inline-flex items-center gap-1 text-success">
-                    <span className="size-1.5 rounded-full bg-success" /> Connected
-                  </span>
+                  {locked ? (
+                    <span className="label-mono inline-flex items-center gap-1 text-muted-foreground"><Lock className="size-3" /> Paket {m.plan}</span>
+                  ) : (
+                    <span className="label-mono inline-flex items-center gap-1 text-success">
+                      <span className="size-1.5 rounded-full bg-success" /> Connected
+                    </span>
+                  )}
                 </div>
                 <p className="label-mono text-muted-foreground">{m.vendor} · {m.slug}</p>
               </div>
@@ -94,9 +99,10 @@ export function ModelSelector({ value, onChange }: { value: ModelId; onChange: (
                 variant={selected ? "default" : "outline"}
                 role="radio"
                 aria-checked={selected}
+                disabled={locked}
                 onClick={() => onChange(m.id)}
               >
-                {selected ? "Selected" : "Select Model"}
+                {locked ? "Terkunci" : selected ? "Selected" : "Select Model"}
               </Button>
             </div>
           </motion.div>

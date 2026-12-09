@@ -1,5 +1,7 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
+import { useServerFn } from "@tanstack/react-start";
 import { supabase } from "@/integrations/supabase/client";
+import { getAccess } from "@/lib/workspace.functions";
 
 export const meQuery = queryOptions({
   queryKey: ["me"],
@@ -64,4 +66,10 @@ export function timeAgo(iso: string): string {
   if (s < 3600) return `${Math.floor(s / 60)} mnt lalu`;
   if (s < 86400) return `${Math.floor(s / 3600)} jam lalu`;
   return `${Math.floor(s / 86400)} hari lalu`;
+}
+
+/** The signed-in user's plan: which models it unlocks and what a chat turn costs. Resolved on the server. */
+export function useAccess() {
+  const load = useServerFn(getAccess);
+  return useQuery({ queryKey: ["access"], queryFn: () => load(), staleTime: 60_000 });
 }

@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { defaultMode, getMode, getModel, getTool, type ModeId, type ModelId } from "@/lib/catalog";
-import { useCredits } from "./data";
+import { useAccess, useCredits } from "./data";
 import { ModeSelector, ModelSelector, ToolSelector } from "./selectors";
 
 export const IDEA_KEY = "xynn:idea";
@@ -39,9 +39,10 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
   const [prompt, setPrompt] = useState("");
   const [name, setName] = useState("");
   const [toolId, setToolId] = useState(fixedTool ?? "website-builder");
-  const [modelId, setModelId] = useState<ModelId>("astra");
-  const [modeId, setModeId] = useState<ModeId>("auto");
+  const [modelId, setModelId] = useState<ModelId>("gemini");
+  const [modeId, setModeId] = useState<ModeId>(defaultMode("gemini"));
   const credits = useCredits();
+  const access = useAccess();
   const queryClient = useQueryClient();
   const navigate = useNavigate();
 
@@ -118,6 +119,7 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
 
       <Step n={fixedTool ? "02" : "03"} title="AI Model" hint="Bisa diganti kapan saja sebelum build berikutnya.">
         <ModelSelector
+          allowed={access.data?.models}
           value={modelId}
           onChange={(id) => {
             setModelId(id);

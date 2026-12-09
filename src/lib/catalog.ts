@@ -229,7 +229,7 @@ export const TOOLS: ToolDef[] = [
     kind: "web",
     description: "Membuat game 2D di kanvas: platformer, puzzle, arcade.",
     placeholder: "Platformer piksel dengan 3 level, koin, dan musuh yang berpatroli…",
-    brief: `${WEB_RULES} ${GAME_RULES} Build a playable 2D game on an HTML canvas with a requestAnimationFrame loop, drawn sprites or shapes with animation, and several levels or waves.`,
+    brief: `${WEB_RULES} ${GAME_RULES} Build a playable 2D game: draw everything with the Canvas 2D context (canvas.getContext("2d")) in a requestAnimationFrame loop, with drawn sprites or shapes with animation, and several levels or waves. The game is flat 2D (side view or top-down): never import three, never use WebGL, 3D meshes or a perspective camera.`,
   },
   {
     id: "game-design",
@@ -376,6 +376,22 @@ export const TOOLS: ToolDef[] = [
     brief: "",
   },
 ];
+
+/**
+ * The dimension the user names in the request wins over the game tool picked on the form.
+ * A project that already has files only switches when the request asks to convert it.
+ */
+export function gameToolFor(toolId: string, prompt: string, hasFiles: boolean): string {
+  if (toolId !== "game-2d" && toolId !== "game-3d") return toolId;
+  const names = (n: string, words: string) => new RegExp(`(^|[^a-z0-9])(${n}\\s?-?d|${words})(?![a-z0-9])`, "i").test(prompt);
+  const two = names("2", "dua dimensi|two[- ]dimensional");
+  const three = names("3", "tiga dimensi|three[- ]dimensional");
+  if (two === three) return toolId;
+  const wanted = two ? "game-2d" : "game-3d";
+  if (wanted === toolId) return toolId;
+  if (hasFiles && !/(^|[^a-z])(ubah|ganti|jadikan|jadiin|menjadi|buat ulang|convert|change|switch|rewrite)(?![a-z])/i.test(prompt)) return toolId;
+  return wanted;
+}
 
 export function getTool(id: string): ToolDef | undefined {
   return TOOLS.find((t) => t.id === id);

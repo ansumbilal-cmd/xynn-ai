@@ -29,3 +29,38 @@ describe("file parsing and error detection", () => {
     expect(detectIssues([{ path: "index.html", content: "<html><body><style>a{}</style></body></html>" }], "web")).toEqual([]);
   });
 });
+
+import { gameToolFor } from "@/lib/catalog";
+import { reduceEvents } from "@/lib/run";
+
+describe("2D or 3D follows the request", () => {
+  it("builds 2D when the request says 2D even if the 3D tool was picked", () => {
+    expect(gameToolFor("game-3d", "Buatkan saya game mobil 2d", false)).toBe("game-2d");
+  });
+  it("builds 3D when the request says 3D even if the 2D tool was picked", () => {
+    expect(gameToolFor("game-2d", "bikin game balap 3D", false)).toBe("game-3d");
+  });
+  it("keeps the picked tool when the request names no dimension", () => {
+    expect(gameToolFor("game-3d", "Buatkan saya game mobil", false)).toBe("game-3d");
+  });
+  it("keeps an existing project unless the request asks to convert it", () => {
+    expect(gameToolFor("game-3d", "tambahkan peta mini 2d", true)).toBe("game-3d");
+    expect(gameToolFor("game-3d", "ubah jadi game 2d", true)).toBe("game-2d");
+  });
+  it("leaves non-game tools alone", () => {
+    expect(gameToolFor("website-builder", "website game 2d", false)).toBe("website-builder");
+  });
+});
+
+describe("restoring a run from its saved events", () => {
+  it("rebuilds stages and written files", () => {
+    const view = reduceEvents([
+      { type: "stage", id: "model", status: "done", detail: "x" },
+      { type: "stage", id: "files", status: "active" },
+      { type: "file", path: "index.html" },
+    ]);
+    expect(view.stages.model?.status).toBe("done");
+    expect(view.stages.files?.status).toBe("active");
+    expect(view.files).toEqual(["index.html"]);
+  });
+});
