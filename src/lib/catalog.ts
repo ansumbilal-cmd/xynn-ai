@@ -1,7 +1,7 @@
 // Single source of truth for models, build modes, tools and credit costs.
 // Client-safe: the build server reads the same values, so the UI never shows a cost the server does not charge.
 
-export type ModelId = "astra" | "gemini";
+export type ModelId = "astra" | "gemini" | "sonnet" | "opus";
 export type ModeId = "auto" | "fast" | "thinking" | "agent" | "standard";
 export type ToolKind = "web" | "text" | "soon";
 
@@ -22,6 +22,10 @@ export interface ModelDef {
   slug: string;
   description: string;
   strengths: string[];
+  /** Cheapest plan that unlocks this model; the server enforces it from the plans table. */
+  plan: string;
+  /** Mode preselected for new projects: the cheap one, so a build never starts on the costliest setting. */
+  defaultMode: ModeId;
   modes: ModeDef[];
 }
 
@@ -34,6 +38,8 @@ export const MODELS: ModelDef[] = [
     description:
       "Model paling mampu dari OpenAI untuk penalaran kompleks, coding, dan pembuatan proyek utuh.",
     strengths: ["Penalaran mendalam", "Proyek multi-file", "Perbaikan kode"],
+    plan: "Astra Premium",
+    defaultMode: "fast",
     modes: [
       {
         id: "auto",
@@ -79,10 +85,12 @@ export const MODELS: ModelDef[] = [
     id: "gemini",
     name: "Google Gemini",
     vendor: "Google",
-    slug: "google/gemini-4-carbon",
+    slug: "sesuai paket",
     description:
-      "Gemini 4 Carbon — model Gemini terdepan untuk pekerjaan coding dan analisis yang rumit.",
-    strengths: ["Konteks sangat panjang", "Coding", "Analisis"],
+      "Model bawaan semua paket. Versinya mengikuti paket: Flash (Free), Argon (Starter), Carbon (Standard ke atas).",
+    strengths: ["Hemat kredit", "Respons cepat", "Coding"],
+    plan: "Free",
+    defaultMode: "standard",
     modes: [
       {
         id: "standard",
@@ -110,6 +118,62 @@ export const MODELS: ModelDef[] = [
       },
     ],
   },
+  {
+    id: "sonnet",
+    name: "Claude Sonnet 5.5",
+    vendor: "Anthropic",
+    slug: "anthropic/claude-sonnet-5-5",
+    description: "Model Claude untuk kode yang rapi dan proyek multi-file yang lebih rumit.",
+    strengths: ["Kode rapi", "Proyek multi-file", "Perbaikan bug"],
+    plan: "Pro",
+    defaultMode: "standard",
+    modes: [
+      {
+        id: "standard",
+        name: "Standard",
+        tagline: "Pengaturan bawaan Claude.",
+        points: ["Satu kali generate", "Tanpa tahap berpikir tambahan"],
+        cost: 8,
+        applied: "Satu kali generate tanpa extended thinking.",
+      },
+      {
+        id: "thinking",
+        name: "Thinking",
+        tagline: "Berpikir dulu sebelum menulis.",
+        points: ["Extended thinking aktif", "Untuk tugas yang rumit"],
+        cost: 12,
+        applied: "Satu kali generate dengan extended thinking (adaptive).",
+      },
+    ],
+  },
+  {
+    id: "opus",
+    name: "Claude Opus 5.5",
+    vendor: "Anthropic",
+    slug: "anthropic/claude-opus-5-5",
+    description: "Model Claude paling mampu, untuk pekerjaan terberat. Biaya kreditnya paling tinggi.",
+    strengths: ["Penalaran terdalam", "Proyek besar", "Debugging sulit"],
+    plan: "Ultra",
+    defaultMode: "standard",
+    modes: [
+      {
+        id: "standard",
+        name: "Standard",
+        tagline: "Pengaturan bawaan Claude.",
+        points: ["Satu kali generate", "Tanpa tahap berpikir tambahan"],
+        cost: 20,
+        applied: "Satu kali generate tanpa extended thinking.",
+      },
+      {
+        id: "thinking",
+        name: "Thinking",
+        tagline: "Berpikir dulu sebelum menulis.",
+        points: ["Extended thinking aktif", "Untuk tugas yang paling rumit"],
+        cost: 30,
+        applied: "Satu kali generate dengan extended thinking (adaptive).",
+      },
+    ],
+  },
 ];
 
 export function getModel(id: string): ModelDef | undefined {
@@ -119,7 +183,7 @@ export function getMode(modelId: string, modeId: string): ModeDef | undefined {
   return getModel(modelId)?.modes.find((m) => m.id === modeId);
 }
 export function defaultMode(modelId: string): ModeId {
-  return getModel(modelId)?.modes[0]?.id ?? "auto";
+  return getModel(modelId)?.defaultMode ?? "standard";
 }
 
 export interface ToolDef {
@@ -143,7 +207,10 @@ export const CATEGORIES: { id: CategoryId; name: string; blurb: string }[] = [
 ];
 
 const WEB_RULES =
-  "Deliver a complete static web project that runs by opening index.html: index.html (required), plus style.css and script.js when useful. No build step, no npm. Reference local files with relative paths. Keep all JavaScript in script.js (no local ES module imports between files).";
+  "Deliver a complete static web project that runs by opening index.html: index.html (required), style.css, and JavaScript split into ES modules under src/ (entry src/main.js loaded with <script type=\"module\" src=\"src/main.js\"></script>, sibling modules imported with relative paths such as './ui.js'). No build step, no npm, no bundler, no import map of your own. All data lives inside the JS files: never fetch() local JSON or a remote API, never wait on the network before rendering, never show a loading screen that depends on a request. Render the first screen immediately. Wrap startup in try/catch and show a visible error message in the page if startup fails.";
+
+const GAME_RULES =
+  "This must feel like a finished small game, not a tech demo: a start menu, a HUD (score, health or lives, level or timer), pause, game over and win or escalating difficulty, and restart without reloading. Controls: keyboard (WASD and arrows) AND touch (an on-screen virtual joystick plus action buttons, shown on touch devices). Sound effects synthesised with the Web Audio API, started after the first user gesture. Camera that follows the player, real collision handling, visual feedback (particles, flashes, screen shake), window resize handling and a capped delta time. No external images, models or audio files: build everything from code. Split the code into modules such as src/main.js, src/game.js, src/player.js, src/world.js, src/enemies.js, src/input.js, src/ui.js and src/audio.js.";
 
 export const TOOLS: ToolDef[] = [
   {
@@ -153,7 +220,7 @@ export const TOOLS: ToolDef[] = [
     kind: "web",
     description: "Membuat game 3D yang berjalan di browser dengan Three.js.",
     placeholder: "Game balap low-poly di lintasan neon dengan kontrol keyboard dan sentuh…",
-    brief: `${WEB_RULES} Build a playable 3D browser game with Three.js loaded from https://unpkg.com/three@0.160.0/build/three.module.js inside a <script type="module" src="script.js">. Include keyboard and touch controls, a score or goal, and a restart.`,
+    brief: `${WEB_RULES} ${GAME_RULES} Build a playable 3D browser game with Three.js: write \`import * as THREE from "three"\` (the runtime provides "three" and "three/addons/..." at version 0.160). Use lights, shadows and fog, materials with some variety, and a third-person or first-person camera that suits the game.`,
   },
   {
     id: "game-2d",
@@ -162,7 +229,7 @@ export const TOOLS: ToolDef[] = [
     kind: "web",
     description: "Membuat game 2D di kanvas: platformer, puzzle, arcade.",
     placeholder: "Platformer piksel dengan 3 level, koin, dan musuh yang berpatroli…",
-    brief: `${WEB_RULES} Build a playable 2D game on an HTML canvas with a requestAnimationFrame loop, keyboard and touch controls, score, and restart.`,
+    brief: `${WEB_RULES} ${GAME_RULES} Build a playable 2D game on an HTML canvas with a requestAnimationFrame loop, drawn sprites or shapes with animation, and several levels or waves.`,
   },
   {
     id: "game-design",
@@ -315,7 +382,6 @@ export function getTool(id: string): ToolDef | undefined {
 }
 
 export const NEW_USER_BONUS = 100;
-export const DAILY_BONUS = 10;
 
 export const BUILD_STAGES = [
   { id: "model", label: "Selected AI Model" },
@@ -329,11 +395,24 @@ export const BUILD_STAGES = [
 ] as const;
 export type StageId = (typeof BUILD_STAGES)[number]["id"];
 
+export type RunKind = "build" | "chat" | "plan";
+
+export interface FileChange {
+  path: string;
+  status: "new" | "changed";
+  added: number;
+  removed: number;
+}
+
 export type BuildEvent =
   | { type: "stage"; id: StageId; status: "active" | "done" | "error" | "skipped"; detail?: string }
   | { type: "progress"; chars: number; files: number; phase: string }
+  /** Text exactly as the model streams it: shown as the live transmission. */
+  | { type: "delta"; text: string; phase: string }
   | { type: "file"; path: string }
   | { type: "log"; text: string }
   | { type: "balance"; balance: number }
-  | { type: "done"; files: string[]; issues: string[]; seconds: number }
+  /** The model answered with text instead of files (chat, plan, or a question before building). */
+  | { type: "reply"; text: string; asked: boolean }
+  | { type: "done"; kind: RunKind; files: string[]; changes: FileChange[]; summary: string; issues: string[]; seconds: number; tokensIn: number; tokensOut: number }
   | { type: "error"; message: string; refunded: boolean };

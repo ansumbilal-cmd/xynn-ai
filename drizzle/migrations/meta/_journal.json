@@ -15,6 +15,13 @@
       "when": 1796711640612,
       "tag": "0001_ecosystem_foundation",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796783088419,
+      "tag": "0002_model_tiers_ultra_changes",
+      "breakpoints": true
     }
   ]
 }

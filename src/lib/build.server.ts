@@ -1,7 +1,8 @@
 import { createClient } from "@supabase/supabase-js";
-import { GatewayError, streamChatCompletion, streamResponse } from "@lovable.dev/ai-gateway";
+import { GatewayError, streamChatCompletion, streamMessage, streamResponse } from "@lovable.dev/ai-gateway";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { getMode, getModel, getTool, type BuildEvent, type ModeId, type ModelId, type ToolDef } from "./catalog";
+import { getMode, getModel, getTool, type BuildEvent, type FileChange, type ModeDef, type ModelDef, type RunKind, type ToolDef } from "./catalog";
+import { diffStats } from "./diff";
 
 type Emit = (event: BuildEvent) => void;
 type Effort = "low" | "medium" | "high";
@@ -13,6 +14,10 @@ export interface BuildFile {
 
 const FILE_RE = /=== FILE: ([^\n=]+?) ===\r?\n([\s\S]*?)\r?\n=== END FILE ===/g;
 const PATH_RE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,80}$/;
+const GEMINI_SLUGS = ["google/gemini-3.1-flash-lite", "google/gemini-3.8-flash", "google/gemini-4-argon", "google/gemini-4-hydrogen", "google/gemini-4-carbon"] as const;
+type GeminiSlug = (typeof GEMINI_SLUGS)[number];
+/** A running build with no sign of life for this long is treated as interrupted and refunded. */
+export const STALE_MS = 90_000;
 
 export async function verifyUser(request: Request): Promise<string | null> {
   const header = request.headers.get("authorization") ?? "";
@@ -37,11 +42,27 @@ export function parseFiles(text: string): BuildFile[] {
   return [...out].map(([path, content]) => ({ path, content }));
 }
 
+/** Text after a marker line such as "=== SUMMARY ===", up to the next marker or the end. */
+export function parseSection(text: string, name: "SUMMARY" | "ASK"): string {
+  const m = new RegExp(`=== ${name} ===\\r?\\n([\\s\\S]*?)(?=\\r?\\n=== |$)`).exec(text);
+  return (m?.[1] ?? "").trim();
+}
+
 /** Static checks that need no model: what "Error Detection" reports. */
 export function detectIssues(files: BuildFile[], kind: ToolDef["kind"]): string[] {
   const issues: string[] = [];
   if (files.length === 0) return ["Model tidak menghasilkan file apa pun."];
   const paths = new Set(files.map((f) => f.path));
+  const dir = (p: string) => p.split("/").slice(0, -1);
+  const resolve = (from: string, ref: string) => {
+    const parts = dir(from);
+    for (const seg of ref.split("/")) {
+      if (seg === "." || seg === "") continue;
+      if (seg === "..") parts.pop();
+      else parts.push(seg);
+    }
+    return parts.join("/");
+  };
   for (const f of files) {
     if (f.content.trim() === "") issues.push(`${f.path} kosong.`);
     if (!f.path.endsWith(".md") && /^```/m.test(f.content)) issues.push(`${f.path} berisi pagar kode markdown.`);
@@ -50,6 +71,13 @@ export function detectIssues(files: BuildFile[], kind: ToolDef["kind"]): string[
       const close = (f.content.match(/}/g) ?? []).length;
       if (open !== close) issues.push(`${f.path}: jumlah kurung kurawal tidak seimbang (${open} buka, ${close} tutup).`);
     }
+    if (f.path.endsWith(".js")) {
+      for (const m of f.content.matchAll(/(?:\bfrom\s*|\bimport\s*\(?\s*)["'](\.{1,2}\/[^"'\n]+)["']/g)) {
+        const target = resolve(f.path, m[1] ?? "");
+        if (!paths.has(target) && !paths.has(`${target}.js`)) issues.push(`${f.path} mengimpor ${m[1]}, tetapi file itu tidak ada.`);
+      }
+      if (/\bfetch\s*\(\s*["'][^"']+\.json["']/.test(f.content)) issues.push(`${f.path} memuat file JSON lewat fetch; preview bisa macet di layar loading.`);
+    }
     if (f.path.endsWith(".html")) {
       for (const tag of ["script", "style"]) {
         const open = (f.content.match(new RegExp(`<${tag}\\b`, "gi")) ?? []).length;
@@ -57,9 +85,9 @@ export function detectIssues(files: BuildFile[], kind: ToolDef["kind"]): string[
         if (open !== close) issues.push(`${f.path}: tag <${tag}> tidak tertutup.`);
       }
       for (const m of f.content.matchAll(/(?:src|href)=["']([^"'#]+)["']/gi)) {
-        const ref = (m[1] ?? "").replace(/^\.\//, "");
+        const ref = m[1] ?? "";
         if (/^(https?:|\/\/|data:|mailto:|tel:|javascript:)/i.test(ref) || ref === "" || ref.startsWith("/")) continue;
-        if (/\.(css|js)$/i.test(ref) && !paths.has(ref)) issues.push(`${f.path} merujuk ${ref}, tetapi file itu tidak ada.`);
+        if (/\.(css|js)$/i.test(ref) && !paths.has(resolve(f.path, ref))) issues.push(`${f.path} merujuk ${ref}, tetapi file itu tidak ada.`);
       }
     }
   }
@@ -67,15 +95,72 @@ export function detectIssues(files: BuildFile[], kind: ToolDef["kind"]): string[
   return issues;
 }
 
+export function fileChanges(before: BuildFile[], produced: BuildFile[]): (FileChange & { before: string })[] {
+  const old = new Map(before.map((f) => [f.path, f.content]));
+  const out: (FileChange & { before: string })[] = [];
+  for (const f of produced) {
+    const prev = old.get(f.path);
+    if (prev === f.content) continue;
+    out.push({ path: f.path, status: prev === undefined ? "new" : "changed", ...diffStats(prev ?? "", f.content), before: prev ?? "" });
+  }
+  return out;
+}
+
+export interface Access {
+  planId: string;
+  planName: string;
+  models: string[];
+  geminiSlug: GeminiSlug;
+  geminiLabel: string;
+  dailyCredits: number;
+  watermark: boolean;
+}
+
+/** The plan decides which models a user may run; the owner role resolves to the top plan in the database. */
+export async function resolveAccess(userId: string): Promise<Access> {
+  const { data: planId } = await supabaseAdmin.rpc("effective_plan", { _user_id: userId });
+  const { data: plan } = await supabaseAdmin
+    .from("plans")
+    .select("id, name, models, gemini_slug, daily_credits, watermark")
+    .eq("id", planId ?? "free")
+    .maybeSingle();
+  const slug = GEMINI_SLUGS.find((s) => s === plan?.gemini_slug) ?? "google/gemini-3.8-flash";
+  return {
+    planId: plan?.id ?? "free",
+    planName: plan?.name ?? "Free",
+    models: plan?.models ?? ["gemini"],
+    geminiSlug: slug,
+    geminiLabel: slug.replace("google/", "").replace(/-/g, " "),
+    dailyCredits: plan?.daily_credits ?? 0,
+    watermark: plan?.watermark ?? true,
+  };
+}
+
+/** May this plan run this model? */
+export function modelAllowed(models: string[], modelId: string): boolean {
+  return models.includes(modelId);
+}
+
+interface Usage {
+  input: number;
+  output: number;
+}
+
 async function callModel(
-  modelId: ModelId,
+  model: ModelDef,
+  geminiSlug: GeminiSlug,
   effort: Effort | null,
   system: string,
   user: string,
+  usage: Usage,
   onDelta: (chunk: string) => void,
 ): Promise<string> {
   let text = "";
-  if (modelId === "astra") {
+  const push = (chunk: string) => {
+    text += chunk;
+    onDelta(chunk);
+  };
+  if (model.id === "astra") {
     const stream = await streamResponse({
       model: "openai/gpt-6-astra",
       instructions: system,
@@ -83,37 +168,54 @@ async function callModel(
       ...(effort ? { reasoning: { effort } } : {}),
     });
     for await (const ev of stream) {
-      if (ev.type === "response.output_text.delta") {
-        text += ev.delta;
-        onDelta(ev.delta);
+      if (ev.type === "response.output_text.delta") push(ev.delta);
+      else if (ev.type === "response.completed") {
+        usage.input += ev.response.usage?.input_tokens ?? 0;
+        usage.output += ev.response.usage?.output_tokens ?? 0;
       }
     }
     return text;
   }
+  if (model.id === "sonnet" || model.id === "opus") {
+    const stream = await streamMessage({
+      model: model.id === "opus" ? "anthropic/claude-opus-5-5" : "anthropic/claude-sonnet-5-5",
+      max_tokens: 32000,
+      system,
+      messages: [{ role: "user", content: user }],
+      ...(effort === "high" ? { thinking: { type: "adaptive" as const } } : {}),
+    });
+    for await (const ev of stream) {
+      if (ev.type === "content_block_delta" && ev.delta.type === "text_delta") push(ev.delta.text);
+      else if (ev.type === "message_start") usage.input += ev.message.usage.input_tokens;
+      else if (ev.type === "message_delta") usage.output += ev.usage.output_tokens;
+    }
+    return text;
+  }
   const stream = await streamChatCompletion({
-    model: "google/gemini-4-carbon",
+    model: geminiSlug,
     messages: [
       { role: "system", content: system },
       { role: "user", content: user },
     ],
+    stream_options: { include_usage: true },
     ...(effort ? { reasoning_effort: effort } : {}),
   });
   for await (const ev of stream) {
     if (!("choices" in ev)) continue;
-    const chunk = ev.choices[0]?.delta?.content;
-    if (typeof chunk === "string" && chunk) {
-      text += chunk;
-      onDelta(chunk);
+    if (ev.usage) {
+      usage.input += ev.usage.prompt_tokens;
+      usage.output += ev.usage.completion_tokens;
     }
+    const chunk = ev.choices[0]?.delta?.content;
+    if (typeof chunk === "string" && chunk) push(chunk);
   }
   return text;
 }
 
-function effortFor(modelId: ModelId, mode: ModeId): Effort | null {
-  if (mode === "fast") return "low";
-  if (mode === "thinking") return "high";
-  if (mode === "agent") return "medium";
-  void modelId;
+function effortFor(mode: ModeDef): Effort | null {
+  if (mode.id === "fast") return "low";
+  if (mode.id === "thinking") return "high";
+  if (mode.id === "agent") return "medium";
   return null; // auto / standard: model default
 }
 
@@ -121,28 +223,50 @@ const FORMAT_RULES = `Output format (strict): return every file you create or ch
 === FILE: relative/path.ext ===
 <full file content, no markdown fences>
 === END FILE ===
-Always return the complete content of a file, never a diff or a fragment. Do not write anything outside file blocks.`;
+Always return the complete content of a file, never a diff or a fragment.
+After the last file add one block:
+=== SUMMARY ===
+<2 to 5 short bullet points, in the user's language, saying what you built or changed>
+Write nothing else outside these blocks.`;
 
-function systemPrompt(tool: ToolDef): string {
+function systemPrompt(tool: ToolDef, firstBuild: boolean): string {
   const base = `You are the build engine of XYNN AI, an AI creative studio. Tool: ${tool.name}. ${tool.brief}
 Write user-facing text in the language of the user's request.`;
+  const ask = firstBuild
+    ? `\nIf the request is so vague that you cannot tell what to build (for example only "make a game" with no genre, goal or style), do not build. Instead answer with only:
+=== ASK ===
+<your questions, plus 2 to 4 concrete ideas or options of your own the user can pick from, in the user's language>
+If the request gives enough to start, build it and make sensible choices yourself.`
+    : "";
   if (tool.kind === "text") {
     return `${base}
 Write your full answer in Markdown into a single file named notes.md. If notes.md already exists, return the updated complete document.
 ${FORMAT_RULES}`;
   }
   return `${base}
-The result is rendered in a sandboxed iframe without network storage: do not use localStorage, cookies or alerts. Make it responsive for phones and wide screens.
+The result runs in a sandboxed iframe: no localStorage, sessionStorage, cookies, alert, confirm or prompt. Make it responsive for phones and wide screens.
+When project files already exist, continue from them: change only what the request needs and keep everything else working. Do not rebuild from scratch.${ask}
 ${FORMAT_RULES}`;
 }
 
-function userPrompt(prompt: string, files: BuildFile[], plan: string | null): string {
+function talkPrompt(tool: ToolDef, kind: "chat" | "plan"): string {
+  const base = `You are the assistant of XYNN AI, an AI creative studio, inside the project workspace for the tool "${tool.name}". Answer in the language of the user's message. You can see the project's files and the conversation so far. You cannot change files in this mode: do not output file blocks.`;
+  if (kind === "plan") {
+    return `${base}
+Write an implementation plan for the request: what will be built, the files to create or change, the order of work, and risks. Numbered steps, at most 12, plain text without code. If something essential is unclear, list your questions first and offer concrete options. End by telling the user to switch to Build mode and say "kerjakan rencana ini" when they agree.`;
+  }
+  return `${base}
+Discuss, explain and advise. When the idea is still unclear, ask for the missing details and propose ideas of your own: gameplay options, character and environment design, technology, extra features. Keep answers short and concrete.`;
+}
+
+function userPrompt(prompt: string, files: BuildFile[], plan: string | null, history: string): string {
   const parts: string[] = [];
   if (files.length > 0) {
     parts.push("Current project files:");
     for (const f of files) parts.push(`=== FILE: ${f.path} ===\n${f.content}\n=== END FILE ===`);
     parts.push("Apply the request below to this project. Return only files you create or change, complete.");
   }
+  if (history) parts.push(`Conversation so far (oldest first):\n${history}`);
   if (plan) parts.push(`Follow this plan:\n${plan}`);
   parts.push(`Request:\n${prompt}`);
   return parts.join("\n\n");
@@ -151,33 +275,93 @@ function userPrompt(prompt: string, files: BuildFile[], plan: string | null): st
 function safeMessage(error: unknown): string {
   if (error instanceof GatewayError) {
     console.error("[build] gateway error", error.code, error.httpStatus, error.message);
-    if (error.httpStatus === 402) return "Kuota AI workspace ini habis. Pemilik perlu menambah kredit AI.";
+    if (error.httpStatus === 402) return "Kuota AI platform sedang habis, jadi model tidak bisa dipanggil.";
     if (error.httpStatus === 429) return "Layanan AI sedang sibuk. Coba lagi sebentar lagi.";
     if (error.httpStatus === 403) return "Model ini tidak diizinkan untuk workspace ini.";
-    return "Layanan AI gagal merespons. Build dibatalkan.";
+    return "Layanan AI gagal merespons.";
   }
   console.error("[build] error", error);
-  return "Build gagal karena kesalahan di server.";
+  return "Terjadi kesalahan di server.";
 }
 
-export interface RunBuildInput {
+/** Close builds whose worker died: mark them failed and give the credits back, once. */
+export async function settleStaleBuilds(userId: string): Promise<number> {
+  const cutoff = new Date(Date.now() - STALE_MS).toISOString();
+  const message = "Build terputus sebelum selesai. Kredit dikembalikan.";
+  const { data: stale } = await supabaseAdmin
+    .from("builds")
+    .update({ status: "failed", error: message, finished_at: new Date().toISOString() })
+    .eq("user_id", userId)
+    .eq("status", "running")
+    .lt("heartbeat_at", cutoff)
+    .select("id, project_id, credits_charged, kind");
+  for (const b of stale ?? []) {
+    if (b.credits_charged > 0) {
+      await supabaseAdmin.rpc("apply_credit_delta", { _user_id: userId, _amount: b.credits_charged, _kind: "refund", _description: "Refund: build terputus", _project_id: b.project_id });
+      await supabaseAdmin.from("builds").update({ credits_charged: 0 }).eq("id", b.id);
+    }
+    await supabaseAdmin.from("project_messages").insert({ project_id: b.project_id, user_id: userId, role: "assistant", content: message, status: "error", build_id: b.id });
+    if (b.kind === "build") await supabaseAdmin.from("projects").update({ status: "failed" }).eq("id", b.project_id).eq("status", "building");
+  }
+  return stale?.length ?? 0;
+}
+
+export interface RunInput {
   userId: string;
   projectId: string;
   prompt: string;
+  kind: RunKind;
 }
 
-export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> {
+/**
+ * One turn in a project: a build (writes files), a chat or a plan (text only).
+ * It never depends on the browser staying connected: progress is saved to the build row as it goes.
+ */
+export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
   const started = Date.now();
   const log: BuildEvent[] = [];
-  const send: Emit = (e) => {
-    if (e.type !== "progress") log.push(e);
-    emit(e);
-  };
+  const live = { chars: 0, files: 0, phase: "", tail: "" };
+  const usage: Usage = { input: 0, output: 0 };
   let buildId: string | null = null;
   let charged = 0;
-  let refunded = false;
+  let saving = false;
+  let timer: ReturnType<typeof setInterval> | null = null;
+
+  const send: Emit = (e) => {
+    if (e.type !== "progress" && e.type !== "delta") log.push(e);
+    emit(e);
+  };
+  const events = () => JSON.parse(JSON.stringify(log)) as never;
+  const persist = async () => {
+    if (!buildId || saving) return;
+    saving = true;
+    try {
+      await supabaseAdmin
+        .from("builds")
+        .update({ events: events(), progress: { ...live }, heartbeat_at: new Date().toISOString() })
+        .eq("id", buildId)
+        .eq("status", "running");
+    } finally {
+      saving = false;
+    }
+  };
+  const stop = () => {
+    if (timer) clearInterval(timer);
+    timer = null;
+  };
+  const onDelta = (phase: string) => (chunk: string) => {
+    live.chars += chunk.length;
+    live.phase = phase;
+    live.tail = (live.tail + chunk).slice(-2400);
+    emit({ type: "delta", text: chunk, phase });
+  };
+  const say = async (content: string, status: "done" | "error") => {
+    await supabaseAdmin.from("project_messages").insert({ project_id: input.projectId, user_id: input.userId, role: "assistant", content, status, build_id: buildId });
+  };
 
   const fail = async (stage: BuildEvent & { type: "stage" }, message: string) => {
+    stop();
+    let refunded = false;
     send({ ...stage, status: "error", detail: message });
     if (charged > 0) {
       const { data, error } = await supabaseAdmin.rpc("apply_credit_delta", {
@@ -196,10 +380,11 @@ export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> 
     if (buildId) {
       await supabaseAdmin
         .from("builds")
-        .update({ status: "failed", error: message, events: JSON.parse(JSON.stringify(log)), finished_at: new Date().toISOString(), credits_charged: refunded ? 0 : charged })
+        .update({ status: "failed", error: message, events: events(), finished_at: new Date().toISOString(), credits_charged: refunded ? 0 : charged, input_tokens: usage.input, output_tokens: usage.output })
         .eq("id", buildId);
+      await say(message + (refunded ? " Kredit dikembalikan." : ""), "error");
+      if (input.kind === "build") await supabaseAdmin.from("projects").update({ status: "failed" }).eq("id", input.projectId);
     }
-    await supabaseAdmin.from("projects").update({ status: "failed" }).eq("id", input.projectId);
   };
 
   // 1. Model
@@ -213,43 +398,66 @@ export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> 
   if (!project) return fail({ type: "stage", id: "model", status: "error" }, "Proyek tidak ditemukan.");
   const model = getModel(project.model);
   const tool = getTool(project.tool_id);
-  if (!model || !tool || tool.kind === "soon")
-    return fail({ type: "stage", id: "model", status: "error" }, "Model atau tool ini belum terhubung.");
-  send({ type: "stage", id: "model", status: "done", detail: `${model.name} · ${model.slug}` });
+  if (!model || !tool || tool.kind === "soon") return fail({ type: "stage", id: "model", status: "error" }, "Model atau tool ini belum terhubung.");
+  const access = await resolveAccess(input.userId);
+  if (!modelAllowed(access.models, model.id)) {
+    return fail({ type: "stage", id: "model", status: "error" }, `${model.name} hanya tersedia mulai paket ${model.plan}. Paket Anda: ${access.planName}. Ganti model ke Google Gemini atau upgrade paket.`);
+  }
+  const slug = model.id === "gemini" ? access.geminiSlug : model.slug;
+  send({ type: "stage", id: "model", status: "done", detail: `${model.name} · ${slug}` });
 
   // 2. Mode
   send({ type: "stage", id: "mode", status: "active" });
   const mode = getMode(model.id, project.build_mode);
   if (!mode) return fail({ type: "stage", id: "mode", status: "error" }, "Mode build ini tidak didukung model yang dipilih.");
-  const effort = effortFor(model.id, mode.id);
-  send({ type: "stage", id: "mode", status: "done", detail: `${mode.name} — ${mode.applied}` });
+  const effort = effortFor(mode);
 
-  // Charge before any model call; refunded if the build fails.
+  await settleStaleBuilds(input.userId);
+  const { count: running } = await supabaseAdmin.from("builds").select("id", { count: "exact", head: true }).eq("user_id", input.userId).eq("status", "running");
+  if ((running ?? 0) > 0) return fail({ type: "stage", id: "mode", status: "error" }, "Masih ada proses AI lain yang berjalan di akun Anda. Tunggu sampai selesai.");
+
+  const { data: setting } = await supabaseAdmin.from("app_settings").select("value").eq("key", "chat_cost").maybeSingle();
+  const chatCost = typeof setting?.value === "number" ? setting.value : 1;
+  const cost = input.kind === "build" ? mode.cost : chatCost;
+  send({ type: "stage", id: "mode", status: "done", detail: input.kind === "build" ? `${mode.name} — ${mode.applied}` : `${input.kind === "chat" ? "Chat" : "Plan"} — hanya teks, file tidak diubah.` });
+
+  // Charge before any model call; refunded if the turn fails.
   const charge = await supabaseAdmin.rpc("apply_credit_delta", {
     _user_id: input.userId,
-    _amount: -mode.cost,
-    _kind: "build",
-    _description: `Build · ${model.name} · ${mode.name} · ${project.name}`,
+    _amount: -cost,
+    _kind: input.kind === "build" ? "build" : "chat",
+    _description: `${input.kind === "build" ? "Build" : input.kind === "chat" ? "Chat" : "Plan"} · ${model.name}${input.kind === "build" ? ` · ${mode.name}` : ""} · ${project.name}`,
     _project_id: project.id,
   });
   if (charge.error) {
     const insufficient = charge.error.message.includes("INSUFFICIENT_CREDITS");
-    return fail(
-      { type: "stage", id: "analysis", status: "error" },
-      insufficient ? `Kredit tidak cukup. Build ini butuh ${mode.cost} kredit.` : "Gagal memotong kredit.",
-    );
+    return fail({ type: "stage", id: "analysis", status: "error" }, insufficient ? `Kredit tidak cukup. Butuh ${cost} kredit.` : "Gagal memotong kredit.");
   }
-  charged = mode.cost;
+  charged = cost;
   send({ type: "balance", balance: charge.data });
-  send({ type: "log", text: `${mode.cost} kredit dipotong.` });
+  send({ type: "log", text: `${cost} kredit dipotong.` });
+
+  const { data: prior } = await supabaseAdmin.from("project_messages").select("role, content").eq("project_id", project.id).order("created_at", { ascending: false }).limit(8);
+  const history = (prior ?? []).reverse().map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 1500)}`).join("\n");
 
   const { data: buildRow } = await supabaseAdmin
     .from("builds")
-    .insert({ project_id: project.id, user_id: input.userId, model: model.id, build_mode: mode.id, prompt: input.prompt, credits_charged: mode.cost })
+    .insert({ project_id: project.id, user_id: input.userId, model: model.id, model_slug: slug, build_mode: mode.id, kind: input.kind, prompt: input.prompt, credits_charged: cost })
     .select("id")
     .single();
   buildId = buildRow?.id ?? null;
-  await supabaseAdmin.from("projects").update({ status: "building" }).eq("id", project.id);
+  await supabaseAdmin.from("project_messages").insert({ project_id: project.id, user_id: input.userId, role: "user", content: input.prompt, build_id: buildId });
+  if (input.kind === "build") await supabaseAdmin.from("projects").update({ status: "building" }).eq("id", project.id);
+  timer = setInterval(() => void persist(), 2500);
+
+  const finish = async (status: string, summary: string, changes: unknown[]) => {
+    stop();
+    if (!buildId) return;
+    await supabaseAdmin
+      .from("builds")
+      .update({ status, summary, changes: changes as never, events: events(), progress: { ...live, tail: "" }, finished_at: new Date().toISOString(), credits_charged: charged, input_tokens: usage.input, output_tokens: usage.output })
+      .eq("id", buildId);
+  };
 
   try {
     // 3. Analysis
@@ -257,21 +465,38 @@ export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> 
     const { data: existing } = await supabaseAdmin.from("project_files").select("path, content").eq("project_id", project.id).order("path");
     const files: BuildFile[] = existing ?? [];
     const size = files.reduce((n, f) => n + f.content.length, 0);
+
+    if (input.kind !== "build") {
+      send({ type: "stage", id: "analysis", status: "done", detail: `${files.length} file (${size.toLocaleString("id-ID")} karakter) dibaca.` });
+      send({ type: "stage", id: "processing", status: "active", detail: "Permintaan dikirim ke model." });
+      const text = (await callModel(model, access.geminiSlug, input.kind === "plan" ? "medium" : "low", talkPrompt(tool, input.kind), userPrompt(input.prompt, files, null, history), usage, onDelta(input.kind))).trim();
+      if (!text) throw new Error("EMPTY_RESPONSE");
+      send({ type: "stage", id: "processing", status: "done", detail: `${text.length.toLocaleString("id-ID")} karakter diterima.` });
+      for (const id of ["files", "save", "check"] as const) send({ type: "stage", id, status: "skipped", detail: "Tidak dijalankan di mode ini." });
+      await say(text, "done");
+      const seconds = Math.round((Date.now() - started) / 100) / 10;
+      send({ type: "reply", text, asked: false });
+      send({ type: "stage", id: "result", status: "done", detail: `Selesai dalam ${seconds} dtk.` });
+      send({ type: "done", kind: input.kind, files: [], changes: [], summary: "", issues: [], seconds, tokensIn: usage.input, tokensOut: usage.output });
+      await finish("done", text.slice(0, 400), []);
+      return;
+    }
+
     let plan: string | null = null;
     const plans = model.id === "astra" && (mode.id === "thinking" || mode.id === "agent");
     if (plans) {
-      let chars = 0;
+      send({ type: "stage", id: "analysis", status: "active", detail: "Model menyusun rencana." });
       plan = await callModel(
-        model.id,
+        model,
+        access.geminiSlug,
         mode.id === "thinking" ? "high" : "medium",
         `You are the planning stage of XYNN AI for the tool "${tool.name}". Analyse the request and the current files, then write a short numbered implementation plan (max 12 steps): structure, files to create or change, risks. Plain text, no code.`,
-        userPrompt(input.prompt, files, null),
-        (c) => {
-          chars += c.length;
-          send({ type: "progress", chars, files: 0, phase: "plan" });
-        },
+        userPrompt(input.prompt, files, null, history),
+        usage,
+        onDelta("rencana"),
       );
       send({ type: "log", text: `Rencana:\n${plan.trim()}` });
+      live.tail = "";
     }
     send({
       type: "stage",
@@ -282,30 +507,53 @@ export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> 
 
     // 4. Processing
     send({ type: "stage", id: "processing", status: "active", detail: "Permintaan dikirim, menunggu jawaban pertama." });
-    let chars = 0;
     let seen = 0;
     let first = true;
     let buffer = "";
-    const text = await callModel(model.id, effort, systemPrompt(tool), userPrompt(input.prompt, files, plan), (c) => {
+    const write = onDelta("menulis file");
+    const text = await callModel(model, access.geminiSlug, effort, systemPrompt(tool, files.length === 0), userPrompt(input.prompt, files, plan, history), usage, (c) => {
       if (first) {
         first = false;
         send({ type: "stage", id: "processing", status: "done", detail: `Jawaban pertama setelah ${((Date.now() - started) / 1000).toFixed(1)} dtk.` });
         send({ type: "stage", id: "files", status: "active" });
       }
-      chars += c.length;
+      write(c);
       buffer += c;
       const headers = [...buffer.matchAll(/=== FILE: ([^\n=]+?) ===/g)];
       for (let i = seen; i < headers.length; i++) send({ type: "file", path: (headers[i]?.[1] ?? "").trim() });
       seen = headers.length;
-      send({ type: "progress", chars, files: seen, phase: "generate" });
+      live.files = seen;
+      emit({ type: "progress", chars: live.chars, files: seen, phase: live.phase });
     });
     if (first) throw new Error("EMPTY_RESPONSE");
 
     // 5. Files
     let produced = parseFiles(text);
-    if (produced.length === 0) {
-      return await fail({ type: "stage", id: "files", status: "error" }, "Model tidak mengembalikan file yang bisa dibaca. Kredit dikembalikan.");
+    const question = parseSection(text, "ASK");
+    if (produced.length === 0 && question) {
+      // The model asked instead of building: charge the chat price only.
+      const back = cost - chatCost;
+      if (back > 0) {
+        const { data, error } = await supabaseAdmin.rpc("apply_credit_delta", { _user_id: input.userId, _amount: back, _kind: "refund", _description: "Refund: AI bertanya dulu, belum membangun", _project_id: project.id });
+        if (!error) {
+          charged = chatCost;
+          send({ type: "balance", balance: data });
+        }
+      }
+      for (const id of ["files", "save", "check"] as const) send({ type: "stage", id, status: "skipped", detail: "AI bertanya dulu sebelum membangun." });
+      await say(question, "done");
+      const seconds = Math.round((Date.now() - started) / 100) / 10;
+      send({ type: "reply", text: question, asked: true });
+      send({ type: "stage", id: "result", status: "done", detail: `AI butuh jawaban Anda. Hanya ${charged} kredit dipakai.` });
+      send({ type: "done", kind: "chat", files: [], changes: [], summary: "", issues: [], seconds, tokensIn: usage.input, tokensOut: usage.output });
+      await finish("needs_input", question.slice(0, 400), []);
+      await supabaseAdmin.from("projects").update({ status: "draft" }).eq("id", project.id);
+      return;
     }
+    if (produced.length === 0) {
+      return await fail({ type: "stage", id: "files", status: "error" }, "Model tidak mengembalikan file yang bisa dibaca.");
+    }
+    let summary = parseSection(text, "SUMMARY");
     send({ type: "stage", id: "files", status: "done", detail: `${produced.length} file: ${produced.map((f) => f.path).join(", ")}` });
 
     const merge = (base: BuildFile[], changes: BuildFile[]) => {
@@ -320,22 +568,23 @@ export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> 
     let issues = detectIssues(merged, tool.kind);
     let reviewNote = "";
     if (mode.id === "agent") {
-      let rc = 0;
+      live.tail = "";
       const review = await callModel(
-        model.id,
+        model,
+        access.geminiSlug,
         "medium",
         `You are the review stage of XYNN AI. Review the project for bugs, broken references, and unmet requirements. If anything must be fixed, return the corrected complete files. If nothing needs fixing, reply with exactly NO_CHANGES.\n${FORMAT_RULES}`,
-        `${userPrompt(input.prompt, merged, null)}\n\nAutomatic checks found:\n${issues.length ? issues.join("\n") : "nothing"}`,
-        (c) => {
-          rc += c.length;
-          send({ type: "progress", chars: rc, files: produced.length, phase: "review" });
-        },
+        `${userPrompt(input.prompt, merged, null, "")}\n\nAutomatic checks found:\n${issues.length ? issues.join("\n") : "nothing"}`,
+        usage,
+        onDelta("review"),
       );
       const fixes = parseFiles(review);
       if (fixes.length > 0) {
         merged = merge(merged, fixes);
         produced = merge(produced, fixes);
         issues = detectIssues(merged, tool.kind);
+        const note = parseSection(review, "SUMMARY");
+        if (note) summary = `${summary}\n${note}`.trim();
         reviewNote = ` Review model memperbaiki ${fixes.length} file.`;
       } else {
         reviewNote = " Review model: tidak ada perubahan.";
@@ -350,6 +599,7 @@ export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> 
 
     // 6. Save
     send({ type: "stage", id: "save", status: "active" });
+    const changes = fileChanges(files, produced);
     const { error: saveError } = await supabaseAdmin
       .from("project_files")
       .upsert(produced.map((f) => ({ project_id: project.id, user_id: input.userId, path: f.path, content: f.content })), { onConflict: "project_id,path" });
@@ -358,15 +608,14 @@ export async function runBuild(input: RunBuildInput, emit: Emit): Promise<void> 
 
     // 8. Result
     const seconds = Math.round((Date.now() - started) / 100) / 10;
+    const lean: FileChange[] = changes.map(({ path, status, added, removed }) => ({ path, status, added, removed }));
+    const made = lean.filter((c) => c.status === "new").length;
+    const headline = `Build selesai: ${made} file baru, ${lean.length - made} file diubah.`;
+    await say([headline, summary, issues.length ? `Perlu dicek: ${issues.join(" ")}` : ""].filter(Boolean).join("\n\n"), "done");
     send({ type: "stage", id: "result", status: "done", detail: `Selesai dalam ${seconds} dtk.` });
-    send({ type: "done", files: produced.map((f) => f.path), issues, seconds });
+    send({ type: "done", kind: "build", files: produced.map((f) => f.path), changes: lean, summary, issues, seconds, tokensIn: usage.input, tokensOut: usage.output });
     await supabaseAdmin.from("projects").update({ status: "ready", prompt: input.prompt }).eq("id", project.id);
-    if (buildId) {
-      await supabaseAdmin
-        .from("builds")
-        .update({ status: issues.length ? "done_with_issues" : "done", events: JSON.parse(JSON.stringify(log)), finished_at: new Date().toISOString() })
-        .eq("id", buildId);
-    }
+    await finish(issues.length ? "done_with_issues" : "done", summary, changes);
   } catch (error) {
     await fail({ type: "stage", id: "processing", status: "error" }, safeMessage(error));
   }

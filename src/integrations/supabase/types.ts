@@ -36,10 +36,12 @@ export type Database = {
       builds: {
         Row: {
           build_mode: string
+          changes: NonNullable<Json>
           credits_charged: number
           error: string | null
           events: NonNullable<Json>
           finished_at: string | null
+          heartbeat_at: string
           id: string
           input_tokens: number
           kind: string
@@ -58,10 +60,12 @@ export type Database = {
         ComputedFields: never
         Insert: {
           build_mode: string
+          changes?: NonNullable<Json>
           credits_charged?: number
           error?: string | null
           events?: NonNullable<Json>
           finished_at?: string | null
+          heartbeat_at?: string
           id?: string
           input_tokens?: number
           kind?: string
@@ -79,10 +83,12 @@ export type Database = {
         }
         Update: {
           build_mode?: string
+          changes?: NonNullable<Json>
           credits_charged?: number
           error?: string | null
           events?: NonNullable<Json>
           finished_at?: string | null
+          heartbeat_at?: string
           id?: string
           input_tokens?: number
           kind?: string
@@ -352,6 +358,7 @@ export type Database = {
           id: string
           max_project_kb: number
           model_label: string
+          models: string[]
           monthly_credits: number
           monthly_token_limit: number
           name: string
@@ -376,6 +383,7 @@ export type Database = {
           id: string
           max_project_kb?: number
           model_label?: string
+          models?: string[]
           monthly_credits?: number
           monthly_token_limit?: number
           name: string
@@ -399,6 +407,7 @@ export type Database = {
           id?: string
           max_project_kb?: number
           model_label?: string
+          models?: string[]
           monthly_credits?: number
           monthly_token_limit?: number
           name?: string
@@ -592,6 +601,7 @@ export type Database = {
       publications: {
         Row: {
           doc: string
+          kind: string
           project_id: string
           published_at: string
           slug: string
@@ -602,6 +612,7 @@ export type Database = {
         ComputedFields: never
         Insert: {
           doc: string
+          kind?: string
           project_id: string
           published_at?: string
           slug: string
@@ -611,6 +622,7 @@ export type Database = {
         }
         Update: {
           doc?: string
+          kind?: string
           project_id?: string
           published_at?: string
           slug?: string
