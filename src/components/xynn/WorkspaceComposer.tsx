@@ -1,3 +1,6 @@
+import { useAccess, useCredits } from "@/components/xynn/data";
+import { WorkspaceComposer, type Attachment } from "@/components/xynn/WorkspaceComposer";
+import { chatCost, type RunKind } from "@/lib/catalog";
 import { Link } from "@tanstack/react-router";
 import { ArrowUp, ChevronDown, FileText, Loader2, Lock, Mic, Plus, X } from "lucide-react";
 import { useRef, useState } from "react";
@@ -12,6 +15,9 @@ export interface Attachment {
   content: string;
 }
 
+const access = useAccess();
+const [kind, setKind] = useState<RunKind>("build");
+const [attachments, setAttachments] = useState<Attachment[]>([]);
 const KINDS: { id: RunKind; label: string; hint: string }[] = [
   { id: "chat", label: "Chat", hint: "Tanya jawab. File tidak diubah." },
   { id: "build", label: "Build", hint: "AI menulis dan mengubah file proyek." },
@@ -128,77 +134,24 @@ export function WorkspaceComposer(props: {
   }
 
   return (
-    <form
-      className="shrink-0 border-t bg-card px-3 pb-3 pt-2"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (canSend) props.onSend();
-      }}
-    >
-      <div className="mx-auto max-w-3xl">
-        <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
-          <ModelSheet model={model} mode={mode} allowed={allowed} busy={props.busy} onPick={props.onPick} />
-          <p className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">{cost} kredit / kirim</p>
-        </div>
-        {locked ? (
-          <p className="mb-1.5 flex items-center gap-1.5 rounded-xl bg-secondary px-2.5 py-1.5 text-xs">
-            <Lock className="size-3.5 shrink-0" /> {model.name} hanya untuk paket {model.plan}. Ketuk nama model di atas untuk ganti.
-          </p>
-        ) : null}
-        {short && !locked ? (
-          <p className="mb-1.5 text-xs text-destructive">Kredit tidak cukup untuk {cost} kredit. <Link to="/credits" className="underline">Lihat kredit</Link></p>
-        ) : null}
-
-        <div className="rounded-2xl border bg-background p-2 shadow-float focus-within:border-primary">
-          {props.attachments.length ? (
-            <ul className="mb-1.5 flex flex-wrap gap-1.5">
-              {props.attachments.map((a, i) => (
-                <li key={`${a.name}-${i}`} className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary py-1 pl-2.5 pr-1 text-xs">
-                  <FileText className="size-3.5 shrink-0" />
-                  <span className="truncate">{a.name}</span>
-                  <button type="button" aria-label={`Lepas ${a.name}`} onClick={() => props.onAttachments(props.attachments.filter((_, j) => j !== i))} className="grid size-5 place-items-center rounded-full hover:bg-background"><X className="size-3" /></button>
-                </li>
-              ))}
-            </ul>
-          ) : null}
-          <textarea
-            aria-label="Pesan untuk AI"
-            value={value}
-            onChange={(e) => onChange(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) props.onSend();
-            }}
-            rows={2}
-            maxLength={8000}
-            placeholder={PLACEHOLDER[kind]}
-            className="block max-h-40 min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-sm outline-hidden placeholder:text-muted-foreground"
-          />
-          <div className="mt-1 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 pt-2">
-            <div className="flex items-center gap-1">
-              <input ref={fileInput} type="file" multiple hidden accept=".txt,.md,.html,.css,.js,.ts,.json,.csv,.xml,.svg,text/*" onChange={(e) => void addFiles(e.target.files)} />
-              <button type="button" aria-label="Lampirkan file" onClick={() => fileInput.current?.click()} className="grid size-9 place-items-center rounded-full border text-muted-foreground hover:text-foreground"><Plus className="size-4" /></button>
-              <button type="button" aria-label={mic.listening ? "Hentikan dikte" : "Dikte dengan suara"} aria-pressed={mic.listening} onClick={mic.toggle}>
-                <BounceItem active={mic.listening} group="mic" className={cn("size-9", !mic.listening && "border")}><Mic className="size-4" /></BounceItem>
-              </button>
-            </div>
-            <div className="flex justify-center" role="radiogroup" aria-label="Mode">
-              <div className="inline-flex items-center rounded-full bg-secondary p-0.5">
-                {KINDS.map((k) => (
-                  <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} title={k.hint} onClick={() => props.onKind(k.id)}>
-                    <BounceItem active={kind === k.id} group="kind" className="px-3 py-1.5 text-xs">{k.label}</BounceItem>
-                  </button>
-                ))}
-              </div>
-            </div>
-            <button type="submit" disabled={!canSend} aria-label="Kirim" className="grid size-9 place-items-center rounded-full bg-brand text-primary-foreground transition-transform active:scale-90 disabled:opacity-40">
-              {props.busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
-            </button>
-          </div>
-        </div>
-        <p className="mt-1 text-center text-[0.6875rem] text-muted-foreground">{KINDS.find((k) => k.id === kind)?.hint}</p>
-      </div>
-    </form>
-  );
+    {model ? (
+  <WorkspaceComposer
+    value={prompt}
+    onChange={setPrompt}
+    kind={kind}
+    onKind={setKind}
+    attachments={attachments}
+    onAttachments={setAttachments}
+    onSend={() => void runBuild(prompt)}
+    busy={building}
+    model={model}
+    mode={mode}
+    allowed={access.data?.models}
+    chatCost={chatCost(model.id)}
+    balance={credits.data?.balance}
+    onPick={(patch) => void updateProject(patch)}
+  />
+ ) : null}    
 }
 
 function ModelSheet({ model, mode, allowed, busy, onPick }: { model: ModelDef; mode: ModeDef | undefined; allowed: string[] | undefined; busy: boolean; onPick: (patch: { model?: string; build_mode?: string }) => void }) {
