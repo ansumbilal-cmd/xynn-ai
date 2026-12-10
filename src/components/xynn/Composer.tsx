@@ -1,9 +1,8 @@
-
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
-import { ArrowRight, Coins, Loader2 } from "lucide-react";
-import { useEffect, useState } from "react";
+import { ArrowRight, Coins, Loader2, Mic, Plus } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,11 +10,23 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { supabase } from "@/integrations/supabase/client";
 import { defaultMode, getMode, getModel, getTool, type ModeId, type ModelId } from "@/lib/catalog";
+import { cn } from "@/lib/utils";
 import { useAccess, useCredits } from "./data";
 import { ModeSelector, ModelSelector, ToolSelector } from "./selectors";
 
 export const IDEA_KEY = "xynn:idea";
 export const autostartKey = (id: string) => `xynn:autostart:${id}`;
+
+interface Recognizer {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  start(): void;
+  stop(): void;
+}
 
 function Step({ n, title, hint, children }: { n: string; title: string; hint?: string; children: React.ReactNode }) {
   return (
@@ -42,6 +53,10 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
   const [toolId, setToolId] = useState(fixedTool ?? "website-builder");
   const [modelId, setModelId] = useState<ModelId>("gemini");
   const [modeId, setModeId] = useState<ModeId>(defaultMode("gemini"));
+  const [listening, setListening] = useState(false);
+  const rec = useRef<Recognizer | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+
   const credits = useCredits();
   const access = useAccess();
   const queryClient = useQueryClient();
@@ -54,6 +69,63 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
       sessionStorage.removeItem(IDEA_KEY);
     }
   }, []);
+
+  function toggleMic() {
+    if (listening) {
+      rec.current?.stop();
+      return;
+    }
+    const w = window as unknown as Record<string, unknown>;
+    const Ctor = (w["SpeechRecognition"] ?? w["webkitSpeechRecognition"]) as (new () => Recognizer) | undefined;
+    if (!Ctor) {
+      toast.error("Browser belum mendukung dikte suara. Coba gunakan Google Chrome.");
+      return;
+    }
+    const r = new Ctor();
+    r.lang = "id-ID";
+    r.continuous = true;
+    r.interimResults = false;
+    r.onresult = (e) => {
+      let said = "";
+      for (let i = e.results.length - 1; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res?.isFinal) said += res[0]?.transcript ?? "";
+      }
+      if (said.trim()) {
+        setPrompt((prev) => (prev ? `${prev} ${said.trim()}` : said.trim()));
+      }
+    };
+    r.onend = () => setListening(false);
+    r.onerror = (e) => {
+      setListening(false);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        toast.error("Izin mikrofon ditolak. Izinkan mikrofon di browser.");
+      }
+    };
+    rec.current = r;
+    try {
+      r.start();
+      setListening(true);
+    } catch {
+      toast.error("Mikrofon tidak bisa dinyalakan.");
+    }
+  }
+
+  async function handleFile(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const f = files[0];
+    if (!f) return;
+    const text = await f.text();
+    if (text.includes("\u0000")) {
+      toast.error(`${f.name} bukan file teks.`);
+      return;
+    }
+    const snippet = text.slice(0, 4000);
+    const appended = `\n\n[Lampiran: ${f.name}]\n${snippet}`;
+    setPrompt((prev) => (prev ? `${prev}${appended}` : snippet));
+    toast.success(`${f.name} berhasil dilampirkan.`);
+    if (fileInput.current) fileInput.current.value = "";
+  }
 
   const tool = getTool(toolId);
   const model = getModel(modelId);
@@ -105,9 +177,16 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
             placeholder={tool?.placeholder || "Ceritakan ide Anda…"}
             className="min-h-28 resize-y border-0 bg-transparent text-base shadow-none focus-visible:ring-0"
           />
-          <div className="flex flex-wrap items-center gap-3 border-t border-dashed px-1 pt-3">
-            <Label htmlFor="project-name" className="label-mono text-muted-foreground">Project name</Label>
-            <Input id="project-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Opsional — diisi otomatis dari ide" className="h-8 max-w-sm flex-1" />
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-dashed px-1 pt-3">
+            <div className="flex items-center gap-1.5">
+              <input ref={fileInput} type="file" hidden accept=".txt,.md,.html,.css,.js,.ts,.json,.csv,text/*" onChange={(e) => void handleFile(e.target.files)} />
+              <button type="button" aria-label="Lampirkan file teks" onClick={() => fileInput.current?.click()} className="grid size-8 place-items-center rounded-full border text-muted-foreground hover:text-foreground hover:bg-secondary"><Plus className="size-4" /></button>
+              <button type="button" aria-label={listening ? "Hentikan dikte" : "Dikte suara"} onClick={toggleMic} className={cn("grid size-8 place-items-center rounded-full border transition-colors", listening ? "border-primary bg-primary text-primary-foreground animate-pulse" : "text-muted-foreground hover:text-foreground hover:bg-secondary")}><Mic className="size-4" /></button>
+            </div>
+            <div className="flex flex-1 items-center gap-2 min-w-48 justify-end">
+              <Label htmlFor="project-name" className="label-mono text-muted-foreground shrink-0">Project name</Label>
+              <Input id="project-name" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder="Opsional — diisi otomatis dari ide" className="h-8 max-w-xs flex-1" />
+            </div>
           </div>
         </div>
       </Step>
@@ -150,4 +229,5 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
       </div>
     </form>
   );
-}
+                                             }
+  
