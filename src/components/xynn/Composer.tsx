@@ -1,5 +1,4 @@
-import { WorkspaceComposer, type Attachment } from "@/components/xynn/WorkspaceComposer";
-import { chatCost, type RunKind } from "@/lib/catalog";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
@@ -38,8 +37,6 @@ function Step({ n, title, hint, children }: { n: string; title: string; hint?: s
 }
 
 export function Composer({ fixedTool }: { fixedTool?: string }) {
-  const [kind, setKind] = useState<RunKind>("build");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [prompt, setPrompt] = useState("");
   const [name, setName] = useState("");
   const [toolId, setToolId] = useState(fixedTool ?? "website-builder");
