@@ -361,5 +361,5 @@ function FileList({ files, active, onPick, onAdd, onDelete, horizontal }: {
       </ul>
     </div>
   );
-                                                                                               }
+}                                                                                                          }
       
