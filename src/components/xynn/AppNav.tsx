@@ -28,30 +28,34 @@ export function AppNav() {
     void navigate({ to: "/auth", replace: true });
   }
 
-  return (
-    <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur-md">
-      <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-3 px-4">
-        <Link to="/" aria-label="XYNN AI"><Logo /></Link>
-        <nav className="ml-2 hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:flex" aria-label="Navigasi studio">
-          {LINKS.map((l) => (
-            <Link
-              key={l.to}
-              to={l.to}
-              className="shrink-0 rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
-              activeProps={{ className: "bg-secondary text-foreground" }}
-            >
-              {l.label}
-            </Link>
-          ))}
-        </nav>
-        <span className="flex-1 sm:hidden" />
-        <Link to="/credits" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 font-mono text-xs tabular-nums" aria-label="Saldo kredit">
-          <Coins className="size-3.5 text-primary" />
-          {credits.data ? credits.data.balance.toLocaleString("id-ID") : "…"}
-        </Link>
-        <span className="hidden max-w-40 truncate text-xs text-muted-foreground lg:block">{me.data?.email}</span>
-        <Button variant="ghost" size="icon" onClick={signOut} aria-label="Keluar"><LogOut /></Button>
-      </div>
+    return (
+    <>
+      <header className="sticky top-0 z-40 border-b bg-background/85 backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-3 px-4">
+          <Link to="/" aria-label="XYNN AI"><Logo /></Link>
+          <nav className="ml-2 hidden min-w-0 flex-1 items-center gap-1 overflow-x-auto sm:flex" aria-label="Navigasi studio">
+            {LINKS.map((l) => (
+              <Link
+                key={l.to}
+                to={l.to}
+                className="shrink-0 rounded-full px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors hover:text-foreground"
+                activeProps={{ className: "bg-secondary text-foreground" }}
+              >
+                {l.label}
+              </Link>
+            ))}
+          </nav>
+          <span className="flex-1 sm:hidden" />
+          <Link to="/credits" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 font-mono text-xs tabular-nums" aria-label="Saldo kredit">
+            <Coins className="size-3.5 text-primary" />
+            {credits.data ? credits.data.balance.toLocaleString("id-ID") : "…"}
+          </Link>
+          <span className="hidden max-w-40 truncate text-xs text-muted-foreground lg:block">{me.data?.email}</span>
+          <Button variant="ghost" size="icon" onClick={signOut} aria-label="Keluar"><LogOut /></Button>
+        </div>
+      </header>
+
+      {/* Navigasi dock bawah HP keluar dari header */}
       <nav data-dock aria-label="Navigasi utama" className="fixed inset-x-3 bottom-3 z-40 grid grid-cols-4 rounded-full border bg-card/95 px-2 pb-3 pt-2 shadow-float backdrop-blur-md sm:hidden">
         {LINKS.map((l) => {
           const active = path === l.to || path.startsWith(`${l.to}/`);
@@ -65,6 +69,6 @@ export function AppNav() {
           );
         })}
       </nav>
-    </header>
+    </>
   );
 }
