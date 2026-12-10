@@ -1,13 +1,15 @@
 import { Link, createFileRoute, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
-import { ArrowRight } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, Mic, Plus } from "lucide-react";
+import { useRef, useState } from "react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { IDEA_KEY } from "@/components/xynn/Composer";
 import { Logo } from "@/components/xynn/Logo";
 import { CountUp } from "@/components/xynn/charts";
 import { BUILD_STAGES, CATEGORIES, MODELS, TOOLS } from "@/lib/catalog";
+import { cn } from "@/lib/utils";
 
 export const Route = createFileRoute("/")({
   head: () => ({
@@ -23,15 +25,88 @@ export const Route = createFileRoute("/")({
   component: Index,
 });
 
+interface Recognizer {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: { results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  start(): void;
+  stop(): void;
+}
+
 function Index() {
   const [idea, setIdea] = useState("");
+  const [listening, setListening] = useState(false);
+  const rec = useRef<Recognizer | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const navigate = useNavigate();
+
   const stats = [
     { n: MODELS.length, l: "Model AI terhubung" },
     { n: TOOLS.filter((t) => t.kind !== "soon").length, l: "Tools siap pakai" },
     { n: MODELS[0]?.modes.length ?? 0, l: "Mode build Astra" },
     { n: BUILD_STAGES.length, l: "Tahap build terpantau" },
   ];
+
+  function toggleMic() {
+    if (listening) {
+      rec.current?.stop();
+      return;
+    }
+    const w = window as unknown as Record<string, unknown>;
+    const Ctor = (w["SpeechRecognition"] ?? w["webkitSpeechRecognition"]) as (new () => Recognizer) | undefined;
+    if (!Ctor) {
+      toast.error("Browser belum mendukung dikte suara. Coba gunakan Google Chrome.");
+      return;
+    }
+    const r = new Ctor();
+    r.lang = "id-ID";
+    r.continuous = true;
+    r.interimResults = false;
+    r.onresult = (e) => {
+      let said = "";
+      for (let i = e.results.length - 1; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res?.isFinal) said += res[0]?.transcript ?? "";
+      }
+      if (said.trim()) {
+        setIdea((prev) => (prev ? `${prev} ${said.trim()}` : said.trim()));
+      }
+    };
+    r.onend = () => setListening(false);
+    r.onerror = (e) => {
+      setListening(false);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") {
+        toast.error("Izin mikrofon ditolak. Izinkan mikrofon di browser.");
+      }
+    };
+    rec.current = r;
+    try {
+      r.start();
+      setListening(true);
+    } catch {
+      toast.error("Mikrofon tidak bisa dinyalakan.");
+    }
+  }
+
+  async function handleFile(files: FileList | null) {
+    if (!files || files.length === 0) return;
+    const f = files[0];
+    if (!f) return;
+    const text = await f.text();
+    if (text.includes("\u0000")) {
+      toast.error(`${f.name} bukan file teks.`);
+      return;
+    }
+    const snippet = text.slice(0, 4000);
+    const appended = `\n\n[Lampiran: ${f.name}]\n${snippet}`;
+    setIdea((prev) => (prev ? `${prev}${appended}` : snippet));
+    toast.success(`${f.name} berhasil dilampirkan.`);
+    if (fileInput.current) fileInput.current.value = "";
+  }
+
   return (
     <div className="min-h-screen bg-background">
       <header className="mx-auto flex h-16 max-w-[1280px] items-center justify-between px-4">
@@ -63,7 +138,12 @@ function Index() {
             >
               <label htmlFor="hero-idea" className="sr-only">Ide Anda</label>
               <Textarea id="hero-idea" value={idea} onChange={(e) => setIdea(e.target.value)} rows={3} maxLength={8000} placeholder="Game platformer piksel dengan 3 level…" className="resize-none border-0 text-base shadow-none focus-visible:ring-0" />
-              <div className="flex justify-end pt-2">
+              <div className="flex items-center justify-between border-t border-dashed px-1 pt-3">
+                <div className="flex items-center gap-1.5">
+                  <input ref={fileInput} type="file" hidden accept=".txt,.md,.html,.css,.js,.ts,.json,.csv,text/*" onChange={(e) => void handleFile(e.target.files)} />
+                  <button type="button" aria-label="Lampirkan file teks" onClick={() => fileInput.current?.click()} className="grid size-8 place-items-center rounded-full border text-muted-foreground hover:text-foreground hover:bg-secondary"><Plus className="size-4" /></button>
+                  <button type="button" aria-label={listening ? "Hentikan suara" : "Dikte suara"} onClick={toggleMic} className={cn("grid size-8 place-items-center rounded-full border transition-colors", listening ? "border-primary bg-primary text-primary-foreground animate-pulse" : "text-muted-foreground hover:text-foreground hover:bg-secondary")}><Mic className="size-4" /></button>
+                </div>
                 <Button type="submit" className="bg-brand text-primary-foreground hover:opacity-90">Start Creating <ArrowRight /></Button>
               </div>
             </motion.form>
