@@ -132,7 +132,7 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
         <ModeSelector model={modelId} value={modeId} onChange={setModeId} />
       </Step>
 
-      <div className="sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-navy p-3 pl-5 text-navy-foreground shadow-float">
+      <div className="sticky bottom-24 z-20 sm:bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-navy p-3 pl-5 text-navy-foreground shadow-float">
         <p className="min-w-0 text-sm">
           <span className="font-semibold">{tool?.name}</span>
           <span className="opacity-70"> · {model?.name} · {mode?.name} Mode</span>

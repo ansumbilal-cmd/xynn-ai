@@ -47,6 +47,11 @@ describe("2D or 3D follows the request", () => {
     expect(gameToolFor("game-3d", "tambahkan peta mini 2d", true)).toBe("game-3d");
     expect(gameToolFor("game-3d", "ubah jadi game 2d", true)).toBe("game-2d");
   });
+  it("treats a new website project as a game when the request is plainly a game", () => {
+    expect(gameToolFor("website-builder", "Buatkan saya game 2d assassin creed", false)).toBe("game-2d");
+    expect(gameToolFor("website-builder", "bikin game balap 3D", false)).toBe("game-3d");
+    expect(gameToolFor("website-builder", "tambahkan mini game", true)).toBe("website-builder");
+  });
   it("leaves non-game tools alone", () => {
     expect(gameToolFor("website-builder", "website game 2d", false)).toBe("website-builder");
   });

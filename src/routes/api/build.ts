@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-const Body = z.object({ projectId: z.string().uuid(), prompt: z.string().trim().min(1).max(8000), kind: z.enum(["build", "chat", "plan"]).default("build") });
+const Body = z.object({ projectId: z.string().uuid(), prompt: z.string().trim().min(1).max(20000), kind: z.enum(["build", "chat", "plan"]).default("build") });
 
 // Streams real build events as newline-delimited JSON. Called by the workspace screen.
 // The work does not stop when the browser disconnects: emit() just stops writing, and progress keeps being saved.

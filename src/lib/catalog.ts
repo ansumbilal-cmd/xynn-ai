@@ -382,10 +382,14 @@ export const TOOLS: ToolDef[] = [
  * A project that already has files only switches when the request asks to convert it.
  */
 export function gameToolFor(toolId: string, prompt: string, hasFiles: boolean): string {
-  if (toolId !== "game-2d" && toolId !== "game-3d") return toolId;
   const names = (n: string, words: string) => new RegExp(`(^|[^a-z0-9])(${n}\\s?-?d|${words})(?![a-z0-9])`, "i").test(prompt);
   const two = names("2", "dua dimensi|two[- ]dimensional");
   const three = names("3", "tiga dimensi|three[- ]dimensional");
+  // A new project left on the default website tool, but the request is plainly a game.
+  if (toolId === "website-builder" && !hasFiles && /(^|[^a-z])(game|gim|permainan)(?![a-z])/i.test(prompt) && !/(^|[^a-z])(website|web|situs|landing|toko|blog)(?![a-z])/i.test(prompt)) {
+    return three && !two ? "game-3d" : "game-2d";
+  }
+  if (toolId !== "game-2d" && toolId !== "game-3d") return toolId;
   if (two === three) return toolId;
   const wanted = two ? "game-2d" : "game-3d";
   if (wanted === toolId) return toolId;

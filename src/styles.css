@@ -240,3 +240,8 @@
 @media (prefers-reduced-motion: reduce) {
   .flow-line, .float-slow, .grid-drift, .scan-bar { animation: none; }
 }
+
+/* Room for the phone dock (AppNav) so it never covers the end of a page. */
+@media (max-width: 639px) {
+  body:has([data-dock]) { padding-bottom: 5.5rem; }
+}

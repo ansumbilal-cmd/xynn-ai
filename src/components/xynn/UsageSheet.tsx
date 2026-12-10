@@ -1,5 +1,4 @@
 import { Link } from "@tanstack/react-router";
-import { Coins } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { getMode, getModel } from "@/lib/catalog";
@@ -24,7 +23,7 @@ const KIND: Record<string, string> = { build: "Build", chat: "Chat", plan: "Plan
 const STATUS: Record<string, string> = { running: "Berjalan", done: "Selesai", done_with_issues: "Selesai, perlu dicek", needs_input: "AI bertanya", failed: "Gagal, kredit dikembalikan" };
 
 /** Balance button that opens what was actually spent in this project: one row per AI run, from the database. */
-export function UsageSheet({ balance, plan, runs }: { balance: number | undefined; plan: string | undefined; runs: UsageRun[] }) {
+export function UsageSheet({ balance, plan, runs, children }: { balance: number | undefined; plan: string | undefined; runs: UsageRun[]; children: React.ReactNode }) {
   const credits = runs.reduce((n, r) => n + r.credits_charged, 0);
   const tin = runs.reduce((n, r) => n + r.input_tokens, 0);
   const tout = runs.reduce((n, r) => n + r.output_tokens, 0);
@@ -32,9 +31,7 @@ export function UsageSheet({ balance, plan, runs }: { balance: number | undefine
   return (
     <Sheet>
       <SheetTrigger asChild>
-        <button type="button" aria-label="Lihat pemakaian kredit" className="inline-flex shrink-0 items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 font-mono text-xs tabular-nums">
-          <Coins className="size-3.5 text-primary" /> {balance === undefined ? "…" : fmt(balance)}
-        </button>
+        {children}
       </SheetTrigger>
       <SheetContent className="flex w-full flex-col gap-0 overflow-y-auto sm:max-w-md">
         <SheetHeader>
