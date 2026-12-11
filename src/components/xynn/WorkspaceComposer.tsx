@@ -1,365 +1,257 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, createFileRoute } from "@tanstack/react-router";
-import { motion } from "motion/react";
-import { ArrowLeft, Check, FilePlus, Loader2, Play, Save, Trash2, X } from "lucide-react";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Link } from "@tanstack/react-router";
+import { ArrowUp, ChevronDown, FileText, Loader2, Lock, Mic, Plus, X } from "lucide-react";
+import { useRef, useState } from "react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import { autostartKey } from "@/components/xynn/Composer";
-import { useAccess, useCredits } from "@/components/xynn/data";
-import { WorkspaceComposer, type Attachment } from "@/components/xynn/WorkspaceComposer";
-import { supabase } from "@/integrations/supabase/client";
-import { BUILD_STAGES, chatCost, defaultMode, getMode, getModel, getTool, MODELS, type BuildEvent, type ModelId, type RunKind, type StageId } from "@/lib/catalog";
-import { buildPreviewDoc } from "@/lib/preview";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import { MODELS, defaultMode, type ModeDef, type ModelDef, type RunKind } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
+import { BounceItem } from "./Bounce";
 
-export const Route = createFileRoute("/_authenticated/workspace/$projectId")({
-  head: () => ({ meta: [{ title: "Workspace — XYNN AI" }] }),
-  component: Workspace,
-});
+export interface Attachment {
+  name: string;
+  content: string;
+}
 
-type StageState = { status: "idle" | "active" | "done" | "error" | "skipped"; detail?: string };
-type Tab = "build" | "code" | "preview" | "output";
+const KINDS: { id: RunKind; label: string; hint: string }[] = [
+  { id: "chat", label: "Chat", hint: "Tanya jawab. File tidak diubah." },
+  { id: "build", label: "Build", hint: "AI menulis dan mengubah file proyek." },
+  { id: "plan", label: "Plan", hint: "AI menyusun rencana dulu. File tidak diubah." },
+];
+const PLACEHOLDER: Record<RunKind, string> = {
+  build: "Jelaskan yang ingin dibuat atau diubah…",
+  chat: "Tanya apa saja tentang proyek ini…",
+  plan: "Ceritakan idenya, AI menyusun rencananya…",
+};
+const MAX_FILES = 2;
+const MAX_CHARS = 6000;
 
-function Workspace() {
-  const { projectId } = Route.useParams();
-  const queryClient = useQueryClient();
-  const credits = useCredits();
-  const access = useAccess();
+interface Recognizer {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: { resultIndex: number; results: ArrayLike<ArrayLike<{ transcript: string }> & { isFinal: boolean }> }) => void) | null;
+  onend: (() => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  start(): void;
+  stop(): void;
+}
 
-  const project = useQuery({
-    queryKey: ["project", projectId],
-    queryFn: async () => (await supabase.from("projects").select("*").eq("id", projectId).maybeSingle()).data,
-  });
-  const files = useQuery({
-    queryKey: ["files", projectId],
-    queryFn: async () => (await supabase.from("project_files").select("id, path, content").eq("project_id", projectId).order("path")).data ?? [],
-  });
-
-  const [tab, setTab] = useState<Tab>("build");
-  const [prompt, setPrompt] = useState("");
-  const [kind, setKind] = useState<RunKind>("build");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [active, setActive] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [stages, setStages] = useState<Partial<Record<StageId, StageState>>>({});
-  const [progress, setProgress] = useState({ chars: 0, files: 0, phase: "" });
-  const [logs, setLogs] = useState<string[]>([]);
-  const [building, setBuilding] = useState(false);
-  const [elapsed, setElapsed] = useState(0);
-  const [previewKey, setPreviewKey] = useState(0);
-  const started = useRef(false);
-
-  const p = project.data;
-  const tool = p ? getTool(p.tool_id) : undefined;
-  const model = p ? getModel(p.model) : undefined;
-  const mode = p ? getMode(p.model, p.build_mode) : undefined;
-  const current = files.data?.find((f) => f.path === active) ?? files.data?.[0];
-
-  useEffect(() => {
-    if (current) setDraft(current.content);
-  }, [current?.id, current?.content]);
-
-  useEffect(() => {
-    if (!building) return;
-    const t0 = Date.now();
-    const id = setInterval(() => setElapsed(Math.round((Date.now() - t0) / 1000)), 500);
-    return () => clearInterval(id);
-  }, [building]);
-
-  const runBuild = useCallback(async (text: string) => {
-    if (!text.trim() || building) return;
-    setBuilding(true);
-    setTab("build");
-    setStages({});
-    setLogs([]);
-    setElapsed(0);
-    setProgress({ chars: 0, files: 0, phase: "" });
-    try {
-      const { data: session } = await supabase.auth.getSession();
-      const res = await fetch("/api/build", {
-        method: "POST",
-        headers: { "content-type": "application/json", authorization: `Bearer ${session.session?.access_token ?? ""}` },
-        body: JSON.stringify({ projectId, prompt: text.trim(), kind }),
-      });
-      if (!res.ok || !res.body) throw new Error("request");
-      const reader = res.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = "";
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-        const lines = buffer.split("\n");
-        buffer = lines.pop() ?? "";
-        for (const line of lines) {
-          if (!line) continue;
-          const ev = JSON.parse(line) as BuildEvent;
-          if (ev.type === "stage") setStages((s) => ({ ...s, [ev.id]: { status: ev.status, ...(ev.detail ? { detail: ev.detail } : {}) } }));
-          else if (ev.type === "progress") setProgress(ev);
-          else if (ev.type === "log") setLogs((l) => [...l, ev.text]);
-          else if (ev.type === "error") toast.error(ev.message + (ev.refunded ? " Kredit dikembalikan." : ""));
-          else if (ev.type === "done") {
-            toast.success(`Selesai: ${ev.files.length} file.`);
-            setPrompt("");
-            setAttachments([]);
-            setTab(tool?.kind === "web" ? "preview" : "output");
-            setPreviewKey((k) => k + 1);
-          }
-        }
+/** Dictation through the browser's own speech recognition; nothing is recorded or uploaded by the app. */
+function useDictation(onText: (text: string) => void) {
+  const [listening, setListening] = useState(false);
+  const rec = useRef<Recognizer | null>(null);
+  function toggle() {
+    if (listening) {
+      rec.current?.stop();
+      return;
+    }
+    const w = window as unknown as Record<string, unknown>;
+    const Ctor = (w["SpeechRecognition"] ?? w["webkitSpeechRecognition"]) as (new () => Recognizer) | undefined;
+    if (!Ctor) {
+      toast.error("Browser ini belum mendukung dikte suara. Coba pakai Chrome.");
+      return;
+    }
+    const r = new Ctor();
+    r.lang = "id-ID";
+    r.continuous = true;
+    r.interimResults = false;
+    r.onresult = (e) => {
+      let said = "";
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i];
+        if (res?.isFinal) said += res[0]?.transcript ?? "";
       }
+      if (said.trim()) onText(said.trim());
+    };
+    r.onend = () => setListening(false);
+    r.onerror = (e) => {
+      setListening(false);
+      if (e.error === "not-allowed" || e.error === "service-not-allowed") toast.error("Izin mikrofon ditolak. Izinkan mikrofon di browser, atau buka situs ini di tab sendiri.");
+    };
+    rec.current = r;
+    try {
+      r.start();
+      setListening(true);
     } catch {
-      toast.error("Sambungan ke server build terputus.");
-    } finally {
-      setBuilding(false);
-      void queryClient.invalidateQueries({ queryKey: ["files", projectId] });
-      void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
-      void queryClient.invalidateQueries({ queryKey: ["credits"] });
-      void queryClient.invalidateQueries({ queryKey: ["builds"] });
-      void queryClient.invalidateQueries({ queryKey: ["transactions"] });
-    }
-  }, [building, projectId, queryClient, tool?.kind, kind]);
-
-  useEffect(() => {
-    if (!p || started.current) return;
-    started.current = true;
-    const key = autostartKey(projectId);
-    const first = sessionStorage.getItem(key);
-    if (first) {
-      sessionStorage.removeItem(key);
-      void runBuild(first);
-    } else if (files.data && files.data.length > 0) setTab(tool?.kind === "web" ? "preview" : "output");
-  }, [p, projectId, runBuild, files.data, tool?.kind]);
-
-  async function updateProject(patch: { model?: string; build_mode?: string }) {
-    const { error } = await supabase.from("projects").update(patch).eq("id", projectId);
-    if (error) toast.error("Gagal menyimpan pilihan.");
-    void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
-  }
-
-  async function saveFile() {
-    if (!current) return;
-    const { error } = await supabase.from("project_files").update({ content: draft }).eq("id", current.id);
-    if (error) toast.error("Gagal menyimpan file.");
-    else {
-      toast.success(`${current.path} disimpan.`);
-      setPreviewKey((k) => k + 1);
-      void queryClient.invalidateQueries({ queryKey: ["files", projectId] });
+      toast.error("Mikrofon tidak bisa dinyalakan.");
     }
   }
+  return { listening, toggle };
+}
 
-  async function addFile() {
-    const path = window.prompt("Nama file baru (mis. data.js)")?.trim();
-    if (!path || !/^[A-Za-z0-9_][A-Za-z0-9_./-]{0,80}$/.test(path)) return;
-    const { error } = await supabase.from("project_files").insert({ project_id: projectId, path, content: "" });
-    if (error) toast.error("Gagal membuat file (nama mungkin sudah dipakai).");
-    setActive(path);
-    void queryClient.invalidateQueries({ queryKey: ["files", projectId] });
+export function WorkspaceComposer(props: {
+  value: string;
+  onChange: (v: string) => void;
+  kind: RunKind;
+  onKind: (k: RunKind) => void;
+  attachments: Attachment[];
+  onAttachments: (a: Attachment[]) => void;
+  onSend: () => void;
+  busy: boolean;
+  model: ModelDef;
+  mode: ModeDef | undefined;
+  allowed: string[] | undefined;
+  chatCost: number;
+  balance: number | undefined;
+  onPick: (patch: { model?: string; build_mode?: string }) => void;
+}) {
+  const { value, onChange, kind, model, mode, allowed } = props;
+  const fileInput = useRef<HTMLInputElement>(null);
+  const mic = useDictation((said) => onChange(value ? `${value} ${said}` : said));
+  const cost = kind === "build" ? (mode?.cost ?? 0) : props.chatCost;
+  const locked = allowed !== undefined && !allowed.includes(model.id);
+  const short = props.balance !== undefined && props.balance < cost;
+  const canSend = !props.busy && !locked && !short && value.trim().length > 0;
+
+  async function addFiles(list: FileList | null) {
+    if (!list) return;
+    const next = [...props.attachments];
+    for (const f of Array.from(list)) {
+      if (next.length >= MAX_FILES) {
+        toast.error(`Maksimal ${MAX_FILES} file per pesan.`);
+        break;
+      }
+      if (f.type.startsWith("image/") || f.type.startsWith("video/") || f.type.startsWith("audio/")) {
+        toast.error(`${f.name}: gambar, video dan audio belum bisa dibaca AI di sini. Lampirkan file teks atau kode.`);
+        continue;
+      }
+      const text = await f.text();
+      if (text.includes("\u0000")) {
+        toast.error(`${f.name} bukan file teks.`);
+        continue;
+      }
+      if (text.length > MAX_CHARS) toast.message(`${f.name} dipotong ke ${MAX_CHARS.toLocaleString("id-ID")} karakter pertama.`);
+      next.push({ name: f.name.replace(/[=\n]/g, " ").slice(0, 60), content: text.slice(0, MAX_CHARS) });
+    }
+    props.onAttachments(next);
+    if (fileInput.current) fileInput.current.value = "";
   }
-
-  async function deleteFile(id: string, path: string) {
-    if (!window.confirm(`Hapus ${path}?`)) return;
-    await supabase.from("project_files").delete().eq("id", id);
-    void queryClient.invalidateQueries({ queryKey: ["files", projectId] });
-  }
-
-  if (project.isLoading) return <div className="grid min-h-screen place-items-center"><Loader2 className="animate-spin" /></div>;
-  if (!p || !tool || !model) {
-    return (
-      <div className="grid min-h-screen place-items-center p-6 text-center">
-        <div><h1 className="text-2xl font-bold">Proyek tidak ditemukan</h1><Link to="/dashboard" className="mt-3 inline-block text-primary hover:underline">Ke dashboard</Link></div>
-      </div>
-    );
-  }
-
-  const doc = buildPreviewDoc(files.data ?? []);
-  const notes = files.data?.find((f) => f.path.endsWith(".md"));
-  const dirty = current !== undefined && draft !== current.content;
-  const doneCount = BUILD_STAGES.filter((s) => stages[s.id]?.status === "done").length;
-  const tabs: { id: Tab; label: string }[] = [
-    { id: "build", label: "Build Process" },
-    { id: "code", label: "Code Editor" },
-    { id: "preview", label: "Live Preview" },
-    { id: "output", label: "Project Output" },
-  ];
 
   return (
-    <div className="flex h-dvh flex-col bg-background">
-      <header className="flex h-12 shrink-0 items-center gap-2 border-b px-3">
-        <Button asChild variant="ghost" size="icon"><Link to="/dashboard" aria-label="Kembali"><ArrowLeft /></Link></Button>
-        <div className="min-w-0 flex-1">
-          <h1 className="truncate font-display text-sm font-bold">{p.name}</h1>
-          <p className="label-mono truncate text-[0.625rem] text-muted-foreground">{tool.name} · {model.name} · {mode?.name} · {credits.data?.balance ?? "…"} kredit</p>
+    <form
+      className="shrink-0 border-t bg-card px-3 pb-3 pt-2"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (canSend) props.onSend();
+      }}
+    >
+      <div className="mx-auto max-w-3xl">
+        <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2">
+          <ModelSheet model={model} mode={mode} allowed={allowed} busy={props.busy} onPick={props.onPick} />
+          <p className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">{cost} kredit / kirim</p>
         </div>
-        <Button size="sm" variant="outline" onClick={saveFile} disabled={!dirty}><Save /> <span className="hidden sm:inline">Save</span></Button>
-        <Button size="sm" variant="outline" onClick={() => { setPreviewKey((k) => k + 1); setTab("preview"); }}><Play /> <span className="hidden sm:inline">Run</span></Button>
-      </header>
+        {locked ? (
+          <p className="mb-1.5 flex items-center gap-1.5 rounded-xl bg-secondary px-2.5 py-1.5 text-xs">
+            <Lock className="size-3.5 shrink-0" /> {model.name} hanya untuk paket {model.plan}. Ketuk nama model di atas untuk ganti.
+          </p>
+        ) : null}
+        {short && !locked ? (
+          <p className="mb-1.5 text-xs text-destructive">Kredit tidak cukup untuk {cost} kredit. <Link to="/credits" className="underline">Lihat kredit</Link></p>
+        ) : null}
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[14rem_minmax(0,1fr)_19rem]">
-        <aside className="hidden min-h-0 overflow-y-auto border-r p-3 lg:block" aria-label="Project files">
-          <FileList files={files.data ?? []} active={current?.path} onPick={(path) => { setActive(path); setTab("code"); }} onAdd={addFile} onDelete={deleteFile} />
-        </aside>
-
-        <section className="flex min-h-0 min-w-0 flex-col">
-          <div className="flex shrink-0 gap-1 overflow-x-auto border-b px-2 py-1.5" role="tablist">
-            {tabs.map((t) => (
-              <button key={t.id} type="button" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)} className={cn("relative shrink-0 rounded-md px-3 py-1.5 text-sm font-medium", tab === t.id ? "text-foreground" : "text-muted-foreground")}>
-                {tab === t.id ? <motion.span layoutId="ws-tab" className="absolute inset-0 rounded-md bg-secondary" transition={{ type: "spring", stiffness: 420, damping: 34 }} /> : null}
-                <span className="relative">{t.label}</span>
-              </button>
-            ))}
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-auto">
-            {tab === "build" ? (
-              <div className="dot-grid min-h-full p-4">
-                <div className="mx-auto max-w-2xl rounded-2xl border bg-card p-5 shadow-float">
-                  <div className="flex items-center justify-between gap-3">
-                    <p className="label-mono text-muted-foreground">{building ? `Build berjalan · ${elapsed} dtk` : doneCount ? "Build terakhir" : "Belum ada build di sesi ini"}</p>
-                    <p className="font-mono text-xs tabular-nums">{doneCount}/{BUILD_STAGES.length} tahap</p>
-                  </div>
-                  <div className="relative mt-2 h-1.5 overflow-hidden rounded-full bg-secondary">
-                    <motion.div className="h-full rounded-full bg-brand" animate={{ width: `${(doneCount / BUILD_STAGES.length) * 100}%` }} transition={{ type: "spring", stiffness: 120, damping: 22 }} />
-                    {building ? <span className="scan-bar absolute inset-y-0 w-1/3 bg-linear-to-r from-transparent via-background/70 to-transparent" /> : null}
-                  </div>
-                  {building || progress.chars > 0 ? (
-                    <p className="mt-2 font-mono text-xs text-muted-foreground">{progress.chars.toLocaleString("id-ID")} karakter diterima · {progress.files} file{progress.phase ? ` · fase ${progress.phase}` : ""}</p>
-                  ) : null}
-                  <ol className="mt-5">
-                    {BUILD_STAGES.map((s, i) => {
-                      const st = stages[s.id]?.status ?? "idle";
-                      return (
-                        <li key={s.id} className="relative grid grid-cols-[1.75rem_minmax(0,1fr)] gap-3 pb-4">
-                          {i < BUILD_STAGES.length - 1 ? <span className={cn("absolute left-[0.8rem] top-7 bottom-0 w-px", st === "done" ? "bg-primary" : "bg-border")} /> : null}
-                          <motion.span animate={{ scale: st === "active" ? 1.12 : 1 }} transition={{ type: "spring", stiffness: 300, damping: 18 }} className={cn("z-10 grid size-7 place-items-center rounded-full border text-xs font-mono", st === "done" && "border-primary bg-primary text-primary-foreground", st === "active" && "border-primary bg-background text-primary", st === "error" && "border-destructive bg-destructive text-destructive-foreground", st === "idle" && "bg-background text-muted-foreground")}>
-                            {st === "done" ? <Check className="size-3.5" /> : st === "active" ? <Loader2 className="size-3.5 animate-spin" /> : st === "error" ? <X className="size-3.5" /> : i + 1}
-                          </motion.span>
-                          <div className="min-w-0">
-                            <p className={cn("text-sm font-semibold", st === "idle" && "text-muted-foreground")}>{s.label}</p>
-                            {stages[s.id]?.detail ? <motion.p initial={{ opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} className="text-xs text-muted-foreground">{stages[s.id]?.detail}</motion.p> : null}
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ol>
-                </div>
-              </div>
-            ) : null}
-
-            {tab === "code" ? (
-              <div className="flex h-full flex-col">
-                <div className="border-b p-2 lg:hidden">
-                  <FileList files={files.data ?? []} active={current?.path} onPick={setActive} onAdd={addFile} onDelete={deleteFile} horizontal />
-                </div>
-                {current ? (
-                  <textarea aria-label={`Isi ${current.path}`} value={draft} onChange={(e) => setDraft(e.target.value)} spellCheck={false} className="min-h-64 w-full flex-1 resize-none bg-navy p-4 font-mono text-[0.8125rem] leading-relaxed text-navy-foreground outline-hidden" />
-                ) : (
-                  <p className="p-6 text-sm text-muted-foreground">Belum ada file. Jalankan build atau tambah file.</p>
-                )}
-              </div>
-            ) : null}
-
-            {tab === "preview" ? (
-              doc ? (
-                <iframe key={previewKey} title="Live preview" sandbox="allow-scripts allow-pointer-lock" srcDoc={doc} className="size-full min-h-[60vh] border-0 bg-card" />
-              ) : (
-                <p className="p-6 text-sm text-muted-foreground">{tool.kind === "text" ? "Tool ini menghasilkan teks. Lihat tab Project Output." : "Belum ada index.html untuk dijalankan."}</p>
-              )
-            ) : null}
-
-            {tab === "output" ? (
-              <div className="mx-auto max-w-3xl space-y-4 p-4">
-                {notes ? <article className="whitespace-pre-wrap rounded-2xl border bg-card p-5 text-sm leading-relaxed">{notes.content}</article> : null}
-                <ul className="divide-y rounded-2xl border bg-card text-sm">
-                  {(files.data ?? []).map((f) => (
-                    <li key={f.id} className="flex justify-between gap-3 px-4 py-2"><span className="truncate font-mono">{f.path}</span><span className="shrink-0 font-mono text-xs text-muted-foreground">{f.content.length.toLocaleString("id-ID")} karakter</span></li>
-                  ))}
-                  {files.data?.length === 0 ? <li className="p-4 text-muted-foreground">Belum ada hasil.</li> : null}
-                </ul>
-              </div>
-            ) : null}
-          </div>
-
-          {model ? (
-            <WorkspaceComposer
-              value={prompt}
-              onChange={setPrompt}
-              kind={kind}
-              onKind={setKind}
-              attachments={attachments}
-              onAttachments={setAttachments}
-              onSend={() => void runBuild(prompt)}
-              busy={building}
-              model={model}
-              mode={mode}
-              allowed={access.data?.models}
-              chatCost={chatCost(model.id)}
-              balance={credits.data?.balance}
-              onPick={(patch) => void updateProject(patch)}
-            />
-          ) : null}
-        </section>
-
-        <aside className="hidden min-h-0 space-y-5 overflow-y-auto border-l p-4 lg:block" aria-label="Panel proyek">
-          <div>
-            <p className="label-mono text-muted-foreground">Selected model</p>
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
-              {MODELS.map((m) => (
-                <Button key={m.id} size="sm" variant={m.id === p.model ? "default" : "outline"} disabled={building} onClick={() => updateProject({ model: m.id, build_mode: defaultMode(m.id as ModelId) })}>{m.name}</Button>
+        <div className="rounded-2xl border bg-background p-2 shadow-float focus-within:border-primary">
+          {props.attachments.length ? (
+            <ul className="mb-1.5 flex flex-wrap gap-1.5">
+              {props.attachments.map((a, i) => (
+                <li key={`${a.name}-${i}`} className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary py-1 pl-2.5 pr-1 text-xs">
+                  <FileText className="size-3.5 shrink-0" />
+                  <span className="truncate">{a.name}</span>
+                  <button type="button" aria-label={`Lepas ${a.name}`} onClick={() => props.onAttachments(props.attachments.filter((_, j) => j !== i))} className="grid size-5 place-items-center rounded-full hover:bg-background"><X className="size-3" /></button>
+                </li>
               ))}
-            </div>
-          </div>
-          <div>
-            <p className="label-mono text-muted-foreground">Selected build mode</p>
-            <div className="mt-2 grid grid-cols-2 gap-1.5">
-              {model.modes.map((m) => (
-                <Button key={m.id} size="sm" variant={m.id === p.build_mode ? "default" : "outline"} disabled={building} onClick={() => updateProject({ build_mode: m.id })}>{m.name} · {m.cost}</Button>
-              ))}
-            </div>
-            <p className="mt-2 text-xs text-muted-foreground">{mode?.applied}</p>
-          </div>
-          <div>
-            <p className="label-mono text-muted-foreground">Project information</p>
-            <dl className="mt-2 space-y-1 text-sm">
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Tool</dt><dd className="truncate">{tool.name}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">File</dt><dd>{files.data?.length ?? 0}</dd></div>
-              <div className="flex justify-between gap-2"><dt className="text-muted-foreground">Build status</dt><dd>{building ? "Berjalan" : p.status}</dd></div>
-            </dl>
-          </div>
-          <div>
-            <p className="label-mono text-muted-foreground">AI assistant</p>
-            {logs.length === 0 ? <p className="mt-2 text-xs text-muted-foreground">Catatan dari proses build (rencana, pemotongan kredit) muncul di sini.</p> : null}
-            <ul className="mt-2 space-y-2">
-              {logs.map((l, i) => <li key={i} className="whitespace-pre-wrap rounded-xl bg-secondary p-2.5 text-xs">{l}</li>)}
             </ul>
+          ) : null}
+          <textarea
+            aria-label="Pesan untuk AI"
+            value={value}
+            onChange={(e) => onChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) props.onSend();
+            }}
+            rows={2}
+            maxLength={8000}
+            placeholder={PLACEHOLDER[kind]}
+            className="block max-h-40 min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-sm outline-hidden placeholder:text-muted-foreground"
+          />
+          <div className="mt-1 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 pt-2">
+            <div className="flex items-center gap-1">
+              <input ref={fileInput} type="file" multiple hidden accept=".txt,.md,.html,.css,.js,.ts,.json,.csv,.xml,.svg,text/*" onChange={(e) => void addFiles(e.target.files)} />
+              <button type="button" aria-label="Lampirkan file" onClick={() => fileInput.current?.click()} className="grid size-9 place-items-center rounded-full border text-muted-foreground hover:text-foreground"><Plus className="size-4" /></button>
+              <button type="button" aria-label={mic.listening ? "Hentikan dikte" : "Dikte dengan suara"} aria-pressed={mic.listening} onClick={mic.toggle}>
+                <BounceItem active={mic.listening} group="mic" className={cn("size-9", !mic.listening && "border")}><Mic className="size-4" /></BounceItem>
+              </button>
+            </div>
+            <div className="flex justify-center" role="radiogroup" aria-label="Mode">
+              <div className="inline-flex items-center rounded-full bg-secondary p-0.5">
+                {KINDS.map((k) => (
+                  <button key={k.id} type="button" role="radio" aria-checked={kind === k.id} title={k.hint} onClick={() => props.onKind(k.id)}>
+                    <BounceItem active={kind === k.id} group="kind" className="px-3 py-1.5 text-xs">{k.label}</BounceItem>
+                  </button>
+                ))}
+              </div>
+            </div>
+            <button type="submit" disabled={!canSend} aria-label="Kirim" className="grid size-9 place-items-center rounded-full bg-brand text-primary-foreground transition-transform active:scale-90 disabled:opacity-40">
+              {props.busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
+            </button>
           </div>
-        </aside>
+        </div>
+        <p className="mt-1 text-center text-[0.6875rem] text-muted-foreground">{KINDS.find((k) => k.id === kind)?.hint}</p>
       </div>
-    </div>
+    </form>
   );
 }
 
-function FileList({ files, active, onPick, onAdd, onDelete, horizontal }: {
-  files: { id: string; path: string }[];
-  active: string | undefined;
-  onPick: (path: string) => void;
-  onAdd: () => void;
-  onDelete: (id: string, path: string) => void;
-  horizontal?: boolean;
-}) {
+function ModelSheet({ model, mode, allowed, busy, onPick }: { model: ModelDef; mode: ModeDef | undefined; allowed: string[] | undefined; busy: boolean; onPick: (patch: { model?: string; build_mode?: string }) => void }) {
   return (
-    <div>
-      {horizontal ? null : <p className="label-mono mb-2 text-muted-foreground">Project files</p>}
-      <ul className={cn(horizontal ? "flex gap-1 overflow-x-auto" : "space-y-0.5")}>
-        {files.map((f) => (
-          <li key={f.id} className={cn("group flex shrink-0 items-center rounded-md", f.path === active ? "bg-secondary" : "hover:bg-secondary/60")}>
-            <button type="button" onClick={() => onPick(f.path)} className="min-w-0 flex-1 truncate px-2 py-1.5 text-left font-mono text-xs">{f.path}</button>
-            <button type="button" aria-label={`Hapus ${f.path}`} onClick={() => onDelete(f.id, f.path)} className="px-1.5 text-muted-foreground hover:text-destructive"><Trash2 className="size-3.5" /></button>
-          </li>
-        ))}
-        <li className="shrink-0"><Button variant="ghost" size="sm" onClick={onAdd}><FilePlus /> File baru</Button></li>
-      </ul>
-    </div>
+    <Sheet>
+      <SheetTrigger asChild>
+        <button type="button" disabled={busy} aria-label="Ganti model AI" className="inline-flex min-w-0 max-w-full items-center gap-1 justify-self-start rounded-full border px-2.5 py-1 text-xs font-medium disabled:opacity-50">
+          <span className="truncate">{model.name}{mode ? ` · ${mode.name}` : ""}</span>
+          <ChevronDown className="size-3.5 shrink-0" />
+        </button>
+      </SheetTrigger>
+      <SheetContent side="bottom" className="max-h-[85dvh] overflow-y-auto rounded-t-3xl">
+        <SheetHeader>
+          <SheetTitle>Model AI</SheetTitle>
+          <SheetDescription>Model yang terkunci terbuka sesuai paket Anda.</SheetDescription>
+        </SheetHeader>
+        <div className="mx-auto w-full max-w-xl space-y-4 px-4 pb-6">
+          <ul className="space-y-2">
+            {MODELS.map((m) => {
+              const open = allowed === undefined || allowed.includes(m.id);
+              const active = m.id === model.id;
+              return (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    disabled={!open}
+                    aria-pressed={active}
+                    onClick={() => onPick({ model: m.id, build_mode: defaultMode(m.id) })}
+                    className={cn("grid w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2 rounded-2xl border p-3 text-left", active && "border-primary bg-secondary", !open && "opacity-60")}
+                  >
+                    <span className="min-w-0">
+                      <span className="block truncate text-sm font-semibold">{m.name}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{m.vendor} · {open ? m.description : `Mulai paket ${m.plan}`}</span>
+                    </span>
+                    {open ? <span className="font-mono text-xs text-muted-foreground">mulai {Math.min(...m.modes.map((x) => x.cost))} kredit</span> : <Lock className="size-4 text-muted-foreground" />}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+          <div>
+            <p className="label-mono text-muted-foreground">Mode build · {model.name}</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              {model.modes.map((m) => (
+                <button key={m.id} type="button" aria-pressed={m.id === mode?.id} onClick={() => onPick({ build_mode: m.id })} className={cn("rounded-2xl border p-2.5 text-left", m.id === mode?.id && "border-primary bg-secondary")}>
+                  <span className="block text-sm font-semibold">{m.name} · {m.cost}</span>
+                  <span className="block text-xs text-muted-foreground">{m.tagline}</span>
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      </SheetContent>
+    </Sheet>
   );
-}                                                                                                          }
-      
+}

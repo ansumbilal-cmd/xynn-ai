@@ -28,3 +28,6 @@ use the editor.
   own key and store it in Secrets.
 - **Secrets.** Lovable manages them. Do not put secret values in the repo.
 <!-- LOVABLE:END -->
+
+## Workspace runs
+- AI runs are started only through `src/lib/run-store.ts` (module-level store), never with a fetch inside a screen. Why: a run must survive leaving the workspace; a run found `running` in `builds` without a local run is shown from its saved row and settled via `settleBuilds` when its heartbeat goes silent.

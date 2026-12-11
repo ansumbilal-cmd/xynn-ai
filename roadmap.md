@@ -8,9 +8,11 @@ Done on the server (Dec 9), not yet shown in the workspace screen:
 - [x] File change stats and summary stored per build
 
 Open:
-- [ ] Workspace screen: live transmission box, Build/Chat/Plan switch, message thread, review card, Changes tab, restore a running build after leaving, preview error notice
-- [ ] Lock models in the selectors by plan; default new projects to Gemini
+- [x] Workspace screen: live transmission box, Build/Chat/Plan switch, message thread, review card, Changes tab, restore a running build after leaving (not yet tried signed in with a real build)
+- [ ] Preview error notice in the workspace
+- [x] Lock models in the selectors by plan; default new projects to Gemini
 - [ ] Tests for diff, preview modules, model access; run a real build end to end
 - [ ] Pricing page from the plans table; payments (Paddle, user said yes)
-- [ ] Publish to a public link with XYNN AI banner on Free
-- [ ] Mic input, file/reference upload, help center, admin dashboard, settings
+- [x] Publish to a public link with XYNN AI banner on Free (custom domain still open)
+- [x] Mic input, text file attachment, hamburger menu
+- [ ] Image/video reference upload, help center, admin dashboard, settings

@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { IDEA_KEY } from "@/components/xynn/Composer";
 import { Logo } from "@/components/xynn/Logo";
+import { MainMenu } from "@/components/xynn/MainMenu";
 import { CountUp } from "@/components/xynn/charts";
 import { BUILD_STAGES, CATEGORIES, MODELS, TOOLS } from "@/lib/catalog";
 import { cn } from "@/lib/utils";
@@ -111,7 +112,10 @@ function Index() {
     <div className="min-h-screen bg-background">
       <header className="mx-auto flex h-16 max-w-[1280px] items-center justify-between px-4">
         <Logo />
-        <Button asChild variant="outline"><Link to="/studio">Masuk ke Studio</Link></Button>
+        <div className="flex items-center gap-1.5">
+          <Button asChild variant="outline"><Link to="/studio">Masuk ke Studio</Link></Button>
+          <MainMenu />
+        </div>
       </header>
       <main>
         <section className="dot-grid grid-drift border-y">

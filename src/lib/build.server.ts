@@ -91,7 +91,7 @@ export function detectIssues(files: BuildFile[], kind: ToolDef["kind"]): string[
       }
     }
   }
-  if (kind === "web" && !paths.has("index.html")) issues.push("index.html tidak ada, jadi preview tidak bisa dijalankan.");
+  if (kind === "web" && !paths.has("index.html")) issues.push("Halaman utama tidak ada, jadi preview tidak bisa dijalankan.");
   return issues;
 }
 

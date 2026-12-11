@@ -21,7 +21,7 @@ describe("file parsing and error detection", () => {
     expect(files.map((f) => f.path)).toEqual(["index.html"]);
   });
   it("reports a missing index.html and a missing referenced script", () => {
-    expect(detectIssues([{ path: "a.css", content: "a{}" }], "web").join(" ")).toContain("index.html tidak ada");
+    expect(detectIssues([{ path: "a.css", content: "a{}" }], "web").join(" ")).toContain("Halaman utama tidak ada");
     const issues = detectIssues([{ path: "index.html", content: '<html><body><script src="script.js"></script></body></html>' }], "web");
     expect(issues.join(" ")).toContain("script.js");
   });

@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { BounceItem } from "./Bounce";
 import { Logo } from "./Logo";
+import { MainMenu } from "./MainMenu";
 import { useCredits, useMe } from "./data";
 
 const LINKS = [
@@ -52,6 +53,7 @@ export function AppNav() {
           </Link>
           <span className="hidden max-w-40 truncate text-xs text-muted-foreground lg:block">{me.data?.email}</span>
           <Button variant="ghost" size="icon" onClick={signOut} aria-label="Keluar"><LogOut /></Button>
+          <MainMenu />
         </div>
       </header>
 
