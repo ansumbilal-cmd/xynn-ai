@@ -135,7 +135,14 @@ function Workspace() {
 
   const send = useCallback((text: string, as: RunKind, files: Attachment[]) => {
     if (!text.trim()) return;
-    const ok = startRun({ projectId, prompt: withAttachments(text.trim(), files), kind: as, baseCount: count, queryClient });
+    const ok = startRun({
+      projectId,
+      prompt: withAttachments(text.trim(), files.map((f) => (f.image ? { name: f.name, content: "(foto terlampir, lihat gambarnya)" } : f))),
+      kind: as,
+      images: files.flatMap((f) => (f.image ? [f.image] : [])),
+      baseCount: count,
+      queryClient,
+    });
     if (!ok) {
       toast.error("Masih ada proses lain yang berjalan. Tunggu sampai selesai.");
       return;
@@ -299,6 +306,8 @@ function Workspace() {
             allowed={access.data?.models}
             chatCost={access.data?.chatCost ?? 1}
             balance={credits.data?.balance}
+            quota={access.data?.quota}
+            onTab={setTab}
             onPick={(patch) => void updateProject(patch)}
           />
         </section>

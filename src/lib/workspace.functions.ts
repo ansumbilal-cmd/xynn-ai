@@ -7,7 +7,7 @@ export const getAccess = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }) => {
     const [access, chat] = await Promise.all([resolveAccess(context.userId), chatCost()]);
-    return { planId: access.planId, planName: access.planName, models: access.models, geminiLabel: access.geminiLabel, chatCost: chat };
+    return { planId: access.planId, planName: access.planName, models: access.models, geminiLabel: access.geminiLabel, chatCost: chat, quota: access.monthlyCredits > 0 ? access.monthlyCredits : access.dailyCredits };
   });
 
 /** Close this user's interrupted runs (refunding them) and say which ones, so the screen can restart them. */

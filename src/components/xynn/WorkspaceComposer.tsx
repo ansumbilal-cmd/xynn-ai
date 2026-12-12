@@ -4,12 +4,15 @@ import { useRef, useState } from "react";
 import { toast } from "sonner";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { MODELS, defaultMode, type ModeDef, type ModelDef, type RunKind } from "@/lib/catalog";
+import { creditPercent, filterCommands, slashQuery } from "@/lib/run";
 import { cn } from "@/lib/utils";
 import { BounceItem } from "./Bounce";
 
 export interface Attachment {
   name: string;
   content: string;
+  /** Set for a photo: a JPEG data URL the AI looks at. */
+  image?: string;
 }
 
 const KINDS: { id: RunKind; label: string; hint: string }[] = [
@@ -22,7 +25,8 @@ const PLACEHOLDER: Record<RunKind, string> = {
   chat: "Tanya apa saja tentang proyek ini…",
   plan: "Ceritakan idenya, AI menyusun rencananya…",
 };
-const MAX_FILES = 2;
+const MAX_FILES = 4;
+const MAX_IMAGES = 3;
 const MAX_CHARS = 6000;
 
 interface Recognizer {
@@ -79,6 +83,22 @@ function useDictation(onText: (text: string) => void) {
   return { listening, toggle };
 }
 
+/** Photos are shrunk in the browser so they stay small enough to send along with the message. */
+async function toJpeg(file: File): Promise<string> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bmp.width * scale));
+  canvas.height = Math.max(1, Math.round(bmp.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return canvas.toDataURL("image/jpeg", 0.8);
+}
+
 export function WorkspaceComposer(props: {
   value: string;
   onChange: (v: string) => void;
@@ -93,35 +113,72 @@ export function WorkspaceComposer(props: {
   allowed: string[] | undefined;
   chatCost: number;
   balance: number | undefined;
+  quota: number | undefined;
+  onTab: (tab: "preview" | "changes" | "code") => void;
   onPick: (patch: { model?: string; build_mode?: string }) => void;
 }) {
   const { value, onChange, kind, model, mode, allowed } = props;
   const fileInput = useRef<HTMLInputElement>(null);
+  const [pick, setPick] = useState(0);
   const mic = useDictation((said) => onChange(value ? `${value} ${said}` : said));
   const cost = kind === "build" ? (mode?.cost ?? 0) : props.chatCost;
   const locked = allowed !== undefined && !allowed.includes(model.id);
   const short = props.balance !== undefined && props.balance < cost;
   const canSend = !props.busy && !locked && !short && value.trim().length > 0;
+  const percent = creditPercent(props.balance, props.quota);
+  const query = slashQuery(value);
+  const commands = query === null ? [] : filterCommands(query);
+  const chosen = commands[Math.min(pick, commands.length - 1)];
+
+  function runCommand(id: string) {
+    onChange("");
+    setPick(0);
+    if (id === "build" || id === "chat" || id === "plan") props.onKind(id);
+    else if (id === "file") fileInput.current?.click();
+    else if (id === "mic") mic.toggle();
+    else if (id === "preview" || id === "changes") props.onTab(id);
+    else if (id === "kode") props.onTab("code");
+    else if (id === "perbaiki") {
+      props.onKind("build");
+      onChange("Perbaiki masalah ini: ");
+    } else if (id === "jelaskan") {
+      props.onKind("chat");
+      onChange("Jelaskan cara kerja proyek ini dan apa saja isinya.");
+    }
+  }
 
   async function addFiles(list: FileList | null) {
     if (!list) return;
     const next = [...props.attachments];
     for (const f of Array.from(list)) {
       if (next.length >= MAX_FILES) {
-        toast.error(`Maksimal ${MAX_FILES} file per pesan.`);
+        toast.error(`Maksimal ${MAX_FILES} lampiran per pesan.`);
         break;
       }
-      if (f.type.startsWith("image/") || f.type.startsWith("video/") || f.type.startsWith("audio/")) {
-        toast.error(`${f.name}: gambar, video dan audio belum bisa dibaca AI di sini. Lampirkan file teks atau kode.`);
+      const name = f.name.replace(/[=\n]/g, " ").slice(0, 60);
+      if (f.type.startsWith("image/")) {
+        if (next.filter((a) => a.image).length >= MAX_IMAGES) {
+          toast.error(`Maksimal ${MAX_IMAGES} foto per pesan.`);
+          continue;
+        }
+        try {
+          next.push({ name, content: "", image: await toJpeg(f) });
+        } catch {
+          toast.error(`${f.name}: foto ini tidak bisa dibuka di browser. Coba format JPG atau PNG.`);
+        }
+        continue;
+      }
+      if (f.type.startsWith("video/") || f.type.startsWith("audio/")) {
+        toast.error(`${f.name}: video dan audio belum bisa dibaca AI di sini.`);
         continue;
       }
       const text = await f.text();
       if (text.includes("\u0000")) {
-        toast.error(`${f.name} bukan file teks.`);
+        toast.error(`${f.name}: jenis file ini belum bisa dibaca AI. Yang bisa: foto dan file berisi teks atau kode.`);
         continue;
       }
       if (text.length > MAX_CHARS) toast.message(`${f.name} dipotong ke ${MAX_CHARS.toLocaleString("id-ID")} karakter pertama.`);
-      next.push({ name: f.name.replace(/[=\n]/g, " ").slice(0, 60), content: text.slice(0, MAX_CHARS) });
+      next.push({ name, content: text.slice(0, MAX_CHARS) });
     }
     props.onAttachments(next);
     if (fileInput.current) fileInput.current.value = "";
@@ -132,7 +189,8 @@ export function WorkspaceComposer(props: {
       className="shrink-0 border-t bg-card px-3 pb-3 pt-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (canSend) props.onSend();
+        if (chosen) runCommand(chosen.id);
+        else if (canSend) props.onSend();
       }}
     >
       <div className="mx-auto max-w-3xl">
@@ -140,21 +198,43 @@ export function WorkspaceComposer(props: {
           <ModelSheet model={model} mode={mode} allowed={allowed} busy={props.busy} onPick={props.onPick} />
           <p className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">{cost} kredit / kirim</p>
         </div>
+        {percent !== null ? (
+          <div className="mb-1.5 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2" role="meter" aria-label="Sisa kredit" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
+            <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
+              <div className={cn("h-full rounded-full transition-[width]", percent <= 20 ? "bg-destructive" : "bg-brand")} style={{ width: `${percent}%` }} />
+            </div>
+            <p className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">Sisa {percent}%</p>
+          </div>
+        ) : null}
         {locked ? (
           <p className="mb-1.5 flex items-center gap-1.5 rounded-xl bg-secondary px-2.5 py-1.5 text-xs">
             <Lock className="size-3.5 shrink-0" /> {model.name} hanya untuk paket {model.plan}. Ketuk nama model di atas untuk ganti.
           </p>
         ) : null}
         {short && !locked ? (
-          <p className="mb-1.5 text-xs text-destructive">Kredit tidak cukup untuk {cost} kredit. <Link to="/credits" className="underline">Lihat kredit</Link></p>
+          <p className="mb-1.5 text-xs text-destructive">{percent === 0 ? "Kredit sudah 0%, jadi belum bisa kirim lagi." : `Kredit tidak cukup untuk ${cost} kredit.`} <Link to="/credits" className="underline">Lihat kredit</Link></p>
         ) : null}
 
         <div className="rounded-2xl border bg-background p-2 shadow-float focus-within:border-primary">
+          {commands.length ? (
+            <ul role="listbox" aria-label="Perintah" className="mb-1.5 max-h-52 overflow-y-auto rounded-xl border bg-card p-1">
+              {commands.map((c) => (
+                <li key={c.id} role="option" aria-selected={c.id === chosen?.id}>
+                  <button type="button" onClick={() => runCommand(c.id)} className={cn("grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 rounded-lg px-2 py-1.5 text-left", c.id === chosen?.id && "bg-secondary")}>
+                    <span className="font-mono text-xs text-primary">/{c.id}</span>
+                    <span className="min-w-0 truncate text-xs"><span className="font-medium">{c.label}</span> <span className="text-muted-foreground">· {c.hint}</span></span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : query !== null ? (
+            <p className="mb-1.5 px-1.5 text-xs text-muted-foreground">Tidak ada perintah yang cocok dengan “{value}”.</p>
+          ) : null}
           {props.attachments.length ? (
             <ul className="mb-1.5 flex flex-wrap gap-1.5">
               {props.attachments.map((a, i) => (
-                <li key={`${a.name}-${i}`} className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary py-1 pl-2.5 pr-1 text-xs">
-                  <FileText className="size-3.5 shrink-0" />
+                <li key={`${a.name}-${i}`} className="inline-flex max-w-full items-center gap-1 rounded-full bg-secondary py-1 pl-1.5 pr-1 text-xs">
+                  {a.image ? <img src={a.image} alt="" className="size-6 shrink-0 rounded-full object-cover" /> : <FileText className="ml-1 size-3.5 shrink-0" />}
                   <span className="truncate">{a.name}</span>
                   <button type="button" aria-label={`Lepas ${a.name}`} onClick={() => props.onAttachments(props.attachments.filter((_, j) => j !== i))} className="grid size-5 place-items-center rounded-full hover:bg-background"><X className="size-3" /></button>
                 </li>
@@ -164,19 +244,32 @@ export function WorkspaceComposer(props: {
           <textarea
             aria-label="Pesan untuk AI"
             value={value}
-            onChange={(e) => onChange(e.target.value)}
+            onChange={(e) => {
+              setPick(0);
+              onChange(e.target.value);
+            }}
             onKeyDown={(e) => {
+              if (commands.length) {
+                if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                  e.preventDefault();
+                  setPick((n) => (Math.min(n, commands.length - 1) + (e.key === "ArrowDown" ? 1 : commands.length - 1)) % commands.length);
+                } else if (e.key === "Enter" && chosen) {
+                  e.preventDefault();
+                  runCommand(chosen.id);
+                } else if (e.key === "Escape") onChange("");
+                return;
+              }
               if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && canSend) props.onSend();
             }}
             rows={2}
             maxLength={8000}
-            placeholder={PLACEHOLDER[kind]}
+            placeholder={`${PLACEHOLDER[kind]} Ketik / untuk perintah.`}
             className="block max-h-40 min-h-12 w-full resize-none bg-transparent px-1.5 py-1 text-sm outline-hidden placeholder:text-muted-foreground"
           />
           <div className="mt-1 grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-1.5 pt-2">
             <div className="flex items-center gap-1">
-              <input ref={fileInput} type="file" multiple hidden accept=".txt,.md,.html,.css,.js,.ts,.json,.csv,.xml,.svg,text/*" onChange={(e) => void addFiles(e.target.files)} />
-              <button type="button" aria-label="Lampirkan file" onClick={() => fileInput.current?.click()} className="grid size-9 place-items-center rounded-full border text-muted-foreground hover:text-foreground"><Plus className="size-4" /></button>
+              <input ref={fileInput} type="file" multiple hidden onChange={(e) => void addFiles(e.target.files)} />
+              <button type="button" aria-label="Lampirkan file atau foto" onClick={() => fileInput.current?.click()} className="grid size-9 place-items-center rounded-full border text-muted-foreground hover:text-foreground"><Plus className="size-4" /></button>
               <button type="button" aria-label={mic.listening ? "Hentikan dikte" : "Dikte dengan suara"} aria-pressed={mic.listening} onClick={mic.toggle}>
                 <BounceItem active={mic.listening} group="mic" className={cn("size-9", !mic.listening && "border")}><Mic className="size-4" /></BounceItem>
               </button>
@@ -190,7 +283,7 @@ export function WorkspaceComposer(props: {
                 ))}
               </div>
             </div>
-            <button type="submit" disabled={!canSend} aria-label="Kirim" className="grid size-9 place-items-center rounded-full bg-brand text-primary-foreground transition-transform active:scale-90 disabled:opacity-40">
+            <button type="submit" disabled={!canSend && !chosen} aria-label="Kirim" className="grid size-9 place-items-center rounded-full bg-brand text-primary-foreground transition-transform active:scale-90 disabled:opacity-40">
               {props.busy ? <Loader2 className="size-4 animate-spin" /> : <ArrowUp className="size-4" />}
             </button>
           </div>

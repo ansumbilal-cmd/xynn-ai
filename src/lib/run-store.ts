@@ -67,7 +67,7 @@ function apply(projectId: string, ev: BuildEvent) {
 }
 
 /** Starts a run. Returns false when one is already going (the server allows one at a time). */
-export function startRun(input: { projectId: string; prompt: string; kind: RunKind; baseCount: number; queryClient: QueryClient }): boolean {
+export function startRun(input: { projectId: string; prompt: string; kind: RunKind; images: string[]; baseCount: number; queryClient: QueryClient }): boolean {
   if (runs.size > 0) return false;
   const { projectId, queryClient } = input;
   runs.set(projectId, { projectId, kind: input.kind, prompt: input.prompt, startedAt: Date.now(), baseCount: input.baseCount, events: [], text: "", chars: 0 });
@@ -79,7 +79,7 @@ export function startRun(input: { projectId: string; prompt: string; kind: RunKi
       const res = await fetch("/api/build", {
         method: "POST",
         headers: { "content-type": "application/json", authorization: `Bearer ${session.session?.access_token ?? ""}` },
-        body: JSON.stringify({ projectId, prompt: input.prompt, kind: input.kind }),
+        body: JSON.stringify({ projectId, prompt: input.prompt, kind: input.kind, images: input.images }),
       });
       if (!res.ok || !res.body) throw new Error("request");
       const reader = res.body.getReader();

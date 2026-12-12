@@ -34,3 +34,40 @@ export function splitAttachments(content: string): { text: string; names: string
   });
   return { text: text.trim(), names };
 }
+
+export interface SlashCommand {
+  id: string;
+  label: string;
+  hint: string;
+}
+
+/** What typing "/" in the message box offers. */
+export const SLASH_COMMANDS: SlashCommand[] = [
+  { id: "build", label: "Mode Build", hint: "AI menulis dan mengubah file" },
+  { id: "chat", label: "Mode Chat", hint: "Tanya jawab, file tidak diubah" },
+  { id: "plan", label: "Mode Plan", hint: "AI menyusun rencana dulu" },
+  { id: "file", label: "Lampirkan file atau foto", hint: "Pilih dari perangkat" },
+  { id: "mic", label: "Dikte suara", hint: "Bicara, lalu jadi teks" },
+  { id: "preview", label: "Buka Preview", hint: "Lihat hasilnya" },
+  { id: "changes", label: "Buka Changes", hint: "File yang diubah AI" },
+  { id: "kode", label: "Buka Kode", hint: "Lihat dan edit file" },
+  { id: "perbaiki", label: "Perbaiki masalah", hint: "Mulai pesan perbaikan" },
+  { id: "jelaskan", label: "Jelaskan proyek ini", hint: "Tanya di mode Chat" },
+];
+
+/** The text typed after "/" while the message is still only a command, otherwise null. */
+export function slashQuery(value: string): string | null {
+  return /^\/\S*$/.test(value) ? value.slice(1).toLowerCase() : null;
+}
+
+/** Commands matching the typed text; those starting with it come first. */
+export function filterCommands(query: string): SlashCommand[] {
+  const hit = SLASH_COMMANDS.filter((c) => c.id.includes(query) || c.label.toLowerCase().includes(query));
+  return [...hit.filter((c) => c.id.startsWith(query)), ...hit.filter((c) => !c.id.startsWith(query))];
+}
+
+/** Credits left as a share of the plan's quota, 0 to 100; null while either number is unknown. */
+export function creditPercent(balance: number | undefined, quota: number | undefined): number | null {
+  if (balance === undefined || !quota || quota <= 0) return null;
+  return Math.max(0, Math.min(100, Math.floor((balance / quota) * 100)));
+}

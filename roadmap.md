@@ -16,3 +16,5 @@ Open:
 - [x] Publish to a public link with XYNN AI banner on Free (custom domain still open)
 - [x] Mic input, text file attachment, hamburger menu
 - [ ] Image/video reference upload, help center, admin dashboard, settings
+
+- [ ] GitHub: each user connects their own account; save a project to their repo; AI reads a repo from a link

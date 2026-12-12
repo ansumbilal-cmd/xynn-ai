@@ -69,3 +69,31 @@ describe("restoring a run from its saved events", () => {
     expect(view.files).toEqual(["index.html"]);
   });
 });
+
+import { creditPercent, filterCommands, slashQuery } from "@/lib/run";
+
+describe("credit meter", () => {
+  it("shows what is left of the plan's quota in percent", () => {
+    expect(creditPercent(5, 5)).toBe(100);
+    expect(creditPercent(3, 5)).toBe(60);
+  });
+  it("is 0% at zero and never goes below 0 or above 100", () => {
+    expect(creditPercent(0, 5)).toBe(0);
+    expect(creditPercent(-1, 5)).toBe(0);
+    expect(creditPercent(9, 5)).toBe(100);
+  });
+});
+
+describe("slash commands", () => {
+  it("opens only while the message is just a command", () => {
+    expect(slashQuery("/")).toBe("");
+    expect(slashQuery("/pl")).toBe("pl");
+    expect(slashQuery("buat /game")).toBeNull();
+    expect(slashQuery("/plan dulu")).toBeNull();
+  });
+  it("filters by what was typed", () => {
+    expect(filterCommands("pl").map((c) => c.id)).toEqual(["plan"]);
+    expect(filterCommands("").length).toBeGreaterThan(5);
+    expect(filterCommands("zzz")).toEqual([]);
+  });
+});

@@ -1,7 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-const Body = z.object({ projectId: z.string().uuid(), prompt: z.string().trim().min(1).max(20000), kind: z.enum(["build", "chat", "plan"]).default("build") });
+const Body = z.object({ projectId: z.string().uuid(), prompt: z.string().trim().min(1).max(40000),
+  kind: z.enum(["build", "chat", "plan"]).default("build"),
+  images: z.array(z.string().max(1_400_000).regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/)).max(3).default([]),
+});
 
 // Streams real build events as newline-delimited JSON. Called by the workspace screen.
 // The work does not stop when the browser disconnects: emit() just stops writing, and progress keeps being saved.
@@ -28,7 +31,7 @@ export const Route = createFileRoute("/api/build")({
               }
             };
             try {
-              await runBuild({ userId, projectId: parsed.data.projectId, prompt: parsed.data.prompt, kind: parsed.data.kind }, emit);
+              await runBuild({ userId, projectId: parsed.data.projectId, prompt: parsed.data.prompt, kind: parsed.data.kind, images: parsed.data.images }, emit);
             } catch (error) {
               console.error("[build] unhandled", error);
               emit({ type: "error", message: "Build gagal karena kesalahan di server.", refunded: false });

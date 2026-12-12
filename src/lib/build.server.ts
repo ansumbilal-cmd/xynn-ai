@@ -113,6 +113,7 @@ export interface Access {
   geminiSlug: GeminiSlug;
   geminiLabel: string;
   dailyCredits: number;
+  monthlyCredits: number;
   watermark: boolean;
 }
 
@@ -121,7 +122,7 @@ export async function resolveAccess(userId: string): Promise<Access> {
   const { data: planId } = await supabaseAdmin.rpc("effective_plan", { _user_id: userId });
   const { data: plan } = await supabaseAdmin
     .from("plans")
-    .select("id, name, models, gemini_slug, daily_credits, watermark")
+    .select("id, name, models, gemini_slug, daily_credits, monthly_credits, watermark")
     .eq("id", planId ?? "free")
     .maybeSingle();
   const slug = GEMINI_SLUGS.find((s) => s === plan?.gemini_slug) ?? "google/gemini-3.8-flash";
@@ -132,6 +133,7 @@ export async function resolveAccess(userId: string): Promise<Access> {
     geminiSlug: slug,
     geminiLabel: slug.replace("google/", "").replace(/-/g, " "),
     dailyCredits: plan?.daily_credits ?? 0,
+    monthlyCredits: plan?.monthly_credits ?? 0,
     watermark: plan?.watermark ?? true,
   };
 }
@@ -154,6 +156,7 @@ async function callModel(
   user: string,
   usage: Usage,
   onDelta: (chunk: string) => void,
+  images: string[] = [],
 ): Promise<string> {
   let text = "";
   const push = (chunk: string) => {
@@ -164,7 +167,9 @@ async function callModel(
     const stream = await streamResponse({
       model: "openai/gpt-6-astra",
       instructions: system,
-      input: user,
+      input: images.length
+        ? [{ role: "user" as const, content: [{ type: "input_text" as const, text: user }, ...images.map((url) => ({ type: "input_image" as const, image_url: url, detail: "auto" as const }))] }]
+        : user,
       ...(effort ? { reasoning: { effort } } : {}),
     });
     for await (const ev of stream) {
@@ -181,7 +186,14 @@ async function callModel(
       model: model.id === "opus" ? "anthropic/claude-opus-5-5" : "anthropic/claude-sonnet-5-5",
       max_tokens: 32000,
       system,
-      messages: [{ role: "user", content: user }],
+      messages: [
+        {
+          role: "user",
+          content: images.length
+            ? [...images.map((url) => ({ type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: url.slice(url.indexOf(",") + 1) } })), { type: "text" as const, text: user }]
+            : user,
+        },
+      ],
       ...(effort === "high" ? { thinking: { type: "adaptive" as const } } : {}),
     });
     for await (const ev of stream) {
@@ -191,11 +203,23 @@ async function callModel(
     }
     return text;
   }
+  const content = images.length ? [{ type: "text" as const, text: user }, ...images.map((url) => ({ type: "image_url" as const, image_url: { url } }))] : user;
+  // The owner's own Google key runs Gemini first, so Gemini keeps working when the platform's AI quota is empty.
+  const key = process.env["GEMINI_API_KEY"];
+  if (key) {
+    try {
+      await geminiDirect(key, geminiSlug.replace("google/", ""), system, content, effort, usage, push);
+      return text;
+    } catch (error) {
+      console.error("[build] gemini direct failed", error instanceof Error ? error.message : error);
+      if (text) throw error; // part of the answer was already delivered: do not run it twice
+    }
+  }
   const stream = await streamChatCompletion({
     model: geminiSlug,
     messages: [
       { role: "system", content: system },
-      { role: "user", content: user },
+      { role: "user", content },
     ],
     stream_options: { include_usage: true },
     ...(effort ? { reasoning_effort: effort } : {}),
@@ -210,6 +234,61 @@ async function callModel(
     if (typeof chunk === "string" && chunk) push(chunk);
   }
   return text;
+}
+
+type ChatContent = string | ({ type: "text"; text: string } | { type: "image_url"; image_url: { url: string } })[];
+
+/** Gemini through Google's own endpoint (OpenAI-compatible, streamed). Throws on any non-OK answer. */
+async function geminiDirect(key: string, model: string, system: string, content: ChatContent, effort: Effort | null, usage: Usage, push: (chunk: string) => void): Promise<void> {
+  const res = await fetch("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
+    body: JSON.stringify({
+      model,
+      stream: true,
+      stream_options: { include_usage: true },
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content },
+      ],
+      ...(effort ? { reasoning_effort: effort } : {}),
+    }),
+  });
+  if (!res.ok || !res.body) throw new Error(`Google answered ${res.status}: ${(await res.text()).slice(0, 400)}`);
+  const reader = res.body.getReader();
+  const decoder = new TextDecoder();
+  let buffer = "";
+  let got = false;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    buffer += decoder.decode(value, { stream: true });
+    const lines = buffer.split("\n");
+    buffer = lines.pop() ?? "";
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      let ev: { choices?: { delta?: { content?: unknown } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } | null; error?: { message?: string } };
+      try {
+        ev = JSON.parse(payload) as typeof ev;
+      } catch {
+        continue;
+      }
+      if (ev.error) throw new Error(`Google stream error: ${ev.error.message ?? "unknown"}`);
+      if (ev.usage) {
+        usage.input += ev.usage.prompt_tokens ?? 0;
+        usage.output += ev.usage.completion_tokens ?? 0;
+      }
+      const chunk = ev.choices?.[0]?.delta?.content;
+      if (typeof chunk === "string" && chunk) {
+        got = true;
+        push(chunk);
+      }
+    }
+  }
+  if (!got) throw new Error("Google returned no text");
 }
 
 function effortFor(mode: ModeDef): Effort | null {
@@ -324,6 +403,8 @@ export interface RunInput {
   projectId: string;
   prompt: string;
   kind: RunKind;
+  /** Photos attached to this turn, as JPEG data URLs; the model sees them, they are not stored. */
+  images: string[];
 }
 
 /**
@@ -490,7 +571,7 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     if (input.kind !== "build") {
       send({ type: "stage", id: "analysis", status: "done", detail: `${files.length} file (${size.toLocaleString("id-ID")} karakter) dibaca.` });
       send({ type: "stage", id: "processing", status: "active", detail: "Permintaan dikirim ke model." });
-      const text = (await callModel(model, access.geminiSlug, input.kind === "plan" ? "medium" : "low", talkPrompt(tool, input.kind), userPrompt(input.prompt, files, null, history), usage, onDelta(input.kind))).trim();
+      const text = (await callModel(model, access.geminiSlug, input.kind === "plan" ? "medium" : "low", talkPrompt(tool, input.kind), userPrompt(input.prompt, files, null, history), usage, onDelta(input.kind), input.images)).trim();
       if (!text) throw new Error("EMPTY_RESPONSE");
       send({ type: "stage", id: "processing", status: "done", detail: `${text.length.toLocaleString("id-ID")} karakter diterima.` });
       for (const id of ["files", "save", "check"] as const) send({ type: "stage", id, status: "skipped", detail: "Tidak dijalankan di mode ini." });
@@ -545,7 +626,7 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
       seen = headers.length;
       live.files = seen;
       emit({ type: "progress", chars: live.chars, files: seen, phase: live.phase });
-    });
+    }, input.images);
     if (first) throw new Error("EMPTY_RESPONSE");
 
     // 5. Files
