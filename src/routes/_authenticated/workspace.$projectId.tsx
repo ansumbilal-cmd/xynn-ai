@@ -13,6 +13,7 @@ import { WorkspaceComposer, type Attachment } from "@/components/xynn/WorkspaceC
 import { useAccess, useCredits } from "@/components/xynn/data";
 import { supabase } from "@/integrations/supabase/client";
 import { getMode, getModel, getTool, type BuildEvent, type FileChange, type RunKind } from "@/lib/catalog";
+import { MarkdownText } from "@/lib/MarkdownText";
 import { buildPreviewDoc } from "@/lib/preview";
 import { reduceEvents, splitAttachments, withAttachments } from "@/lib/run";
 import { startRun, useRun } from "@/lib/run-store";
@@ -257,7 +258,9 @@ function Workspace() {
               const reviewed = b && b.kind === "build" && (b.status === "done" || b.status === "done_with_issues");
               return (
                 <div key={m.id} className="space-y-2">
-                  <p className={cn("max-w-[92%] whitespace-pre-wrap break-words rounded-2xl rounded-bl-md border bg-card px-3.5 py-2.5 text-sm leading-relaxed", m.status === "error" && "border-destructive/50 text-destructive")}>{m.content}</p>
+                  <div className={cn("max-w-[92%] rounded-2xl rounded-bl-md border bg-card px-3.5 py-2.5 text-sm leading-relaxed", m.status === "error" && "border-destructive/50 text-destructive")}>
+                    <MarkdownText text={m.content} />
+                  </div>
                   {reviewed ? (
                     <ReviewCard
                       info={{
@@ -381,4 +384,5 @@ function FileList({ files, active, onPick, onAdd, onDelete }: {
       <li className="shrink-0"><Button variant="ghost" size="sm" onClick={onAdd}><FilePlus /> File baru</Button></li>
     </ul>
   );
-}
+            }
+                                                   
