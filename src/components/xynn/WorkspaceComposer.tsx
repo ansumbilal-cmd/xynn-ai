@@ -125,7 +125,7 @@ export function WorkspaceComposer(props: {
   const locked = allowed !== undefined && !allowed.includes(model.id);
   const short = props.balance !== undefined && props.balance < cost;
   const canSend = !props.busy && !locked && !short && value.trim().length > 0;
-  const percent = creditPercent(props.balance, props.quota);
+  const percent = creditPercent(props.balance, Math.max(props.quota ?? 0, 100));
   const query = slashQuery(value);
   const commands = query === null ? [] : filterCommands(query);
   const chosen = commands[Math.min(pick, commands.length - 1)];
@@ -203,7 +203,7 @@ export function WorkspaceComposer(props: {
             <div className="h-1.5 overflow-hidden rounded-full bg-secondary">
               <div className={cn("h-full rounded-full transition-[width]", percent <= 20 ? "bg-destructive" : "bg-brand")} style={{ width: `${percent}%` }} />
             </div>
-            <p className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">Sisa {percent}%</p>
+            <p className="font-mono text-[0.6875rem] tabular-nums text-muted-foreground">Sisa {percent}% ({props.balance ?? 0} kredit)</p>
           </div>
         ) : null}
         {locked ? (
@@ -347,4 +347,5 @@ function ModelSheet({ model, mode, allowed, busy, onPick }: { model: ModelDef; m
       </SheetContent>
     </Sheet>
   );
-}
+  }
+  
