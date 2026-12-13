@@ -3,6 +3,7 @@ import { GatewayError, streamChatCompletion, streamMessage, streamResponse } fro
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { gameToolFor, getMode, getModel, getTool, type BuildEvent, type FileChange, type ModeDef, type ModelDef, type RunKind, type ToolDef } from "./catalog";
 import { diffStats } from "./diff";
+import { buildGeminiSkillPrompt, routeGeminiSkills } from "./gemini-skills";
 
 type Emit = (event: BuildEvent) => void;
 type Effort = "low" | "medium" | "high";
@@ -308,9 +309,10 @@ After the last file add one block:
 <2 to 5 short bullet points, in the user's language, saying what you built or changed>
 Write nothing else outside these blocks.`;
 
-function systemPrompt(tool: ToolDef, firstBuild: boolean): string {
+function systemPrompt(tool: ToolDef, firstBuild: boolean, prompt?: string): string {
   const base = `You are the build engine of XYNN AI, an AI creative studio. Tool: ${tool.name}. ${tool.brief}
 Write user-facing text in the language of the user's request.`;
+  const skills = prompt ? buildGeminiSkillPrompt(tool, prompt, !firstBuild) : null;
   const ask = firstBuild
     ? `\nIf the request is so vague that you cannot tell what to build (for example only "make a game" with no genre, goal or style), do not build. Instead answer with only:
 === ASK ===
@@ -320,11 +322,13 @@ If the request gives enough to start, build it and make sensible choices yoursel
   if (tool.kind === "text") {
     return `${base}
 Write your full answer in Markdown into a single file named notes.md. If notes.md already exists, return the updated complete document.
+${skills?.prompt ?? ""}
 ${FORMAT_RULES}`;
   }
   return `${base}
 The result runs in a sandboxed iframe: no localStorage, sessionStorage, cookies, alert, confirm or prompt. Make it responsive for phones and wide screens.
 When project files already exist, continue from them: change only what the request needs and keep everything else working. Do not rebuild from scratch.${ask}
+${skills?.prompt ?? ""}
 ${FORMAT_RULES}`;
 }
 
@@ -443,7 +447,7 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     if (timer) clearInterval(timer);
     timer = null;
   };
-  const onDelta = (phase: string) => (chunk: string) => {
+    const onDelta = (phase: string) => (chunk: string) => {
     live.chars += chunk.length;
     live.phase = phase;
     live.tail = (live.tail + chunk).slice(-2400);
@@ -613,7 +617,7 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     let first = true;
     let buffer = "";
     const write = onDelta("menulis file");
-    const text = await callModel(model, access.geminiSlug, effort, systemPrompt(tool, files.length === 0), userPrompt(input.prompt, files, plan, history), usage, (c) => {
+    const text = await callModel(model, access.geminiSlug, effort, systemPrompt(tool, files.length === 0, input.prompt), userPrompt(input.prompt, files, plan, history), usage, (c) => {
       if (first) {
         first = false;
         send({ type: "stage", id: "processing", status: "done", detail: `Jawaban pertama setelah ${((Date.now() - started) / 1000).toFixed(1)} dtk.` });
