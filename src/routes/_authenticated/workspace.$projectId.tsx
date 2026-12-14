@@ -153,14 +153,26 @@ function Workspace() {
     setTab("chat");
   }, [projectId, count, queryClient]);
 
-  useEffect(() => {
+    useEffect(() => {
     if (!p || !messages.isSuccess || started.current) return;
     started.current = true;
     const key = autostartKey(projectId);
     const first = sessionStorage.getItem(key);
     if (!first) return;
     sessionStorage.removeItem(key);
-    send(first, "build", []);
+
+    let initialAttachments: Attachment[] = [];
+    try {
+      const attRaw = sessionStorage.getItem(`xynn:autostart:att:${projectId}`);
+      if (attRaw) {
+        initialAttachments = JSON.parse(attRaw) as Attachment[];
+        sessionStorage.removeItem(`xynn:autostart:att:${projectId}`);
+      }
+    } catch {
+      // fallback aman
+    }
+
+    send(first, "build", initialAttachments);
   }, [p, projectId, messages.isSuccess, send]);
 
   async function updateProject(patch: { model?: string; build_mode?: string }) {
