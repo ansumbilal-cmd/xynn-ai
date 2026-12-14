@@ -7,7 +7,7 @@ export interface ActiveSkill {
 }
 
 /**
- * 12 ADVANCED SKILLS ARCHITECTURE FOR GEMINI AI IN XYNN AI
+ * ADVANCED SKILLS ARCHITECTURE FOR GEMINI AI IN XYNN AI
  */
 export const GEMINI_SKILLS = {
   coreIntelligence: {
@@ -39,7 +39,7 @@ export const GEMINI_SKILLS = {
 - Selalu sediakan tombol Restart/Main Lagi dan skor saat Game Over.`,
   },
 
-    motionGraphic: {
+  motionGraphic: {
     id: "motion-graphic",
     name: "Motion Graphic & Kinetic Typography",
     instructions: `[SKILL: MOTION GRAPHIC]
@@ -51,6 +51,26 @@ export const GEMINI_SKILLS = {
   2. Tombol [Download Video / Export Video] yang memanfaatkan HTML5 Canvas / MediaRecorder API browser (captureStream 60 FPS) untuk merekam animasi dari detik 0 dan otomatis men-download file video (WebM/MP4) langsung ke galeri perangkat pengguna.`,
   },
 
+  cartoon25D: {
+    id: "cartoon-25d",
+    name: "2.5D Cartoon & Chibi Storyteller",
+    instructions: `[SKILL: 2.5D CARTOON & CHIBI STORYTELLER]
+- Gaya Visual: 2.5D Cel-Shaded Chibi Storytelling (estetika kartun ala Kuachifiles / Dalang Pelo di dalam ruang 3D berperspektif).
+- Engine 3D & Cel-Shading:
+  * Impor Three.js via CDN ESM (https://esm.sh/three) dan GSAP (https://esm.sh/gsap).
+  * Latar 3D: Buat ruangan 3D (kamar, lantai kotak, pintu kayu berengsel buka/tutup, dinding berbayang lembut) menggunakan MeshToonMaterial atau MeshStandardMaterial dengan outline hitam tebal.
+  * Karakter 2.5D Chibi: Kepala bulat chibi, rambut mangkok, mata ekspresif dan mulut yang bisa berganti status (senyum, bicara/buka-tutup, kaget, pucat berkantung mata). Karakter dapat berupa mesh 3D toon-shaded atau 2D billboard sprite di dalam ruang 3D.
+- Sinematografi & Kamera 3D:
+  * Kamera perspektif yang bergerak dinamis menggunakan GSAP timeline (dolly zoom mendekat, sudut dramatis saat adegan menegangkan/lucu).
+  * Format rasio layar vertikal 9:16 (576x1024 atau responsif di layar ponsel).
+- Storyboard & Alur Cerita:
+  * Bagi cerita menjadi adegan-adegan terstruktur (Scene 1 -> Scene 2 -> Scene 3 dst).
+  * Dynamic Subtitle Overlay: Teks dialog tebal putih dengan outline hitam khas TikTok muncul per kata atau per kalimat di tengah layar, sinkron dengan pergantian adegan.
+  * Narasi Suara: Gunakan window.speechSynthesis (Web Speech API) bahasa Indonesia ("id-ID") untuk membacakan dialog/narasi cerita per adegan saat tombol Play ditekan.
+- Kontrol UI Wajib:
+  1. Tombol [Putar Cerita / Play Story] di sudut atas.
+  2. Tombol [Download Video / Export MP4] yang menangkap canvas WebGL Three.js menggunakan MediaRecorder API browser (captureStream 60 FPS) agar pengguna bisa langsung mendownload file video siap unggah ke TikTok/Reels/Shorts.`,
+  },
 
   uiux: {
     id: "uiux-design",
@@ -119,12 +139,28 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
     GEMINI_SKILLS.qualityControl,
   ];
 
-  // Motion Graphic & Animasi
+  // 2.5D Cartoon & Chibi Storyteller (Kuachifiles / Dalang Pelo / Cerita Kartun)
+  if (
+    p.includes("kartun") ||
+    p.includes("cartoon") ||
+    p.includes("chibi") ||
+    p.includes("2.5d") ||
+    p.includes("kuachi") ||
+    p.includes("cerita") ||
+    p.includes("story") ||
+    p.includes("dalang") ||
+    p.includes("komik") ||
+    p.includes("dongeng")
+  ) {
+    skills.push(GEMINI_SKILLS.cartoon25D);
+    skills.push(GEMINI_SKILLS.creativeDirector);
+  }
+
+  // Motion Graphic & Kinetic Typography
   if (
     tool.id === "motion-designer" ||
     tool.id === "design-studio" ||
     p.includes("motion") ||
-    p.includes("animasi") ||
     p.includes("kinetic") ||
     p.includes("gsap") ||
     p.includes("typography")
@@ -178,5 +214,5 @@ ${skillInstructions}
 ==================================================`;
 
   return { prompt: promptText, activeNames };
-      }
-               
+    }
+  
