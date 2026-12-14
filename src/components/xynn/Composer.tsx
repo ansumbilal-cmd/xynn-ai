@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
-import { ArrowRight, Coins, Loader2, Mic, Plus } from "lucide-react";
+import { ArrowRight, Coins, ImageIcon, Loader2, Mic, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -16,6 +16,7 @@ import { ModeSelector, ModelSelector, ToolSelector } from "./selectors";
 
 export const IDEA_KEY = "xynn:idea";
 export const autostartKey = (id: string) => `xynn:autostart:${id}`;
+export const autostartAttachmentsKey = (id: string) => `xynn:autostart:att:${id}`;
 
 interface Recognizer {
   lang: string;
@@ -26,6 +27,27 @@ interface Recognizer {
   onerror: ((e: { error: string }) => void) | null;
   start(): void;
   stop(): void;
+}
+
+export interface StudioAttachment {
+  name: string;
+  content: string;
+  image?: string;
+}
+
+async function toJpeg(file: File): Promise<string> {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, 1280 / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement("canvas");
+  canvas.width = Math.max(1, Math.round(bmp.width * scale));
+  canvas.height = Math.max(1, Math.round(bmp.height * scale));
+  const ctx = canvas.getContext("2d");
+  if (!ctx) throw new Error("canvas");
+  ctx.fillStyle = "#ffffff";
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+  bmp.close();
+  return canvas.toDataURL("image/jpeg", 0.8);
 }
 
 function Step({ n, title, hint, children }: { n: string; title: string; hint?: string; children: React.ReactNode }) {
@@ -54,6 +76,7 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
   const [modelId, setModelId] = useState<ModelId>("gemini");
   const [modeId, setModeId] = useState<ModeId>(defaultMode("gemini"));
   const [listening, setListening] = useState(false);
+  const [attachments, setAttachments] = useState<StudioAttachment[]>([]);
   const rec = useRef<Recognizer | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
@@ -115,16 +138,35 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
     if (!files || files.length === 0) return;
     const f = files[0];
     if (!f) return;
-    const text = await f.text();
-    if (text.includes("\u0000")) {
-      toast.error(`${f.name} bukan file teks.`);
+
+    if (attachments.length >= 4) {
+      toast.error("Maksimal 4 lampiran.");
       return;
     }
-    const snippet = text.slice(0, 4000);
-    const appended = `\n\n[Lampiran: ${f.name}]\n${snippet}`;
-    setPrompt((prev) => (prev ? `${prev}${appended}` : snippet));
-    toast.success(`${f.name} berhasil dilampirkan.`);
+
+    if (f.type.startsWith("image/")) {
+      try {
+        const jpeg = await toJpeg(f);
+        setAttachments((prev) => [...prev, { name: f.name.slice(0, 40), content: "", image: jpeg }]);
+        toast.success(`Foto ${f.name} berhasil dilampirkan.`);
+      } catch {
+        toast.error("Foto tidak bisa diproses.");
+      }
+    } else {
+      const text = await f.text();
+      if (text.includes("\u0000")) {
+        toast.error(`${f.name} bukan file teks yang didukung.`);
+        return;
+      }
+      setAttachments((prev) => [...prev, { name: f.name.slice(0, 40), content: text.slice(0, 4000) }]);
+      toast.success(`${f.name} berhasil dilampirkan.`);
+    }
+
     if (fileInput.current) fileInput.current.value = "";
+  }
+
+  function removeAttachment(idx: number) {
+    setAttachments((prev) => prev.filter((_, i) => i !== idx));
   }
 
   const tool = getTool(toolId);
@@ -147,6 +189,9 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
     },
     onSuccess: (id) => {
       sessionStorage.setItem(autostartKey(id), prompt.trim());
+      if (attachments.length > 0) {
+        sessionStorage.setItem(autostartAttachmentsKey(id), JSON.stringify(attachments));
+      }
       void queryClient.invalidateQueries({ queryKey: ["projects"] });
       void navigate({ to: "/workspace/$projectId", params: { projectId: id } });
     },
@@ -165,7 +210,7 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
         create.mutate();
       }}
     >
-      <Step n="01" title="Ide Anda" hint="Jelaskan apa yang ingin dibuat. Semakin jelas, semakin tepat hasilnya.">
+      <Step n="01" title="Ide Anda" hint="Jelaskan apa yang ingin dibuat. Anda juga bisa melampirkan foto referensi.">
         <div className="rounded-2xl border bg-card p-3 shadow-float">
           <Label htmlFor="idea" className="sr-only">Prompt</Label>
           <Textarea
@@ -177,11 +222,53 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
             placeholder={tool?.placeholder || "Ceritakan ide Anda…"}
             className="min-h-28 resize-y border-0 bg-transparent text-base shadow-none focus-visible:ring-0"
           />
+
+          {attachments.length > 0 && (
+            <div className="mb-2 flex flex-wrap gap-2 pt-2">
+              {attachments.map((att, i) => (
+                <div key={i} className="flex items-center gap-1.5 rounded-lg border bg-secondary/60 px-2 py-1 text-xs">
+                  {att.image ? (
+                    <img src={att.image} alt={att.name} className="size-5 rounded object-cover" />
+                  ) : (
+                    <ImageIcon className="size-3.5 text-muted-foreground" />
+                  )}
+                  <span className="max-w-28 truncate font-medium">{att.name}</span>
+                  <button type="button" onClick={() => removeAttachment(i)} className="rounded p-0.5 text-muted-foreground hover:bg-destructive/20 hover:text-destructive">
+                    <X className="size-3" />
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-dashed px-1 pt-3">
             <div className="flex items-center gap-1.5">
-              <input ref={fileInput} type="file" hidden accept=".txt,.md,.html,.css,.js,.ts,.json,.csv,text/*" onChange={(e) => void handleFile(e.target.files)} />
-              <button type="button" aria-label="Lampirkan file teks" onClick={() => fileInput.current?.click()} className="grid size-8 place-items-center rounded-full border text-muted-foreground hover:text-foreground hover:bg-secondary"><Plus className="size-4" /></button>
-              <button type="button" aria-label={listening ? "Hentikan dikte" : "Dikte suara"} onClick={toggleMic} className={cn("grid size-8 place-items-center rounded-full border transition-colors", listening ? "border-primary bg-primary text-primary-foreground animate-pulse" : "text-muted-foreground hover:text-foreground hover:bg-secondary")}><Mic className="size-4" /></button>
+              <input
+                ref={fileInput}
+                type="file"
+                hidden
+                accept="image/*,.txt,.md,.html,.css,.js,.ts,.json,.csv"
+                onChange={(e) => void handleFile(e.target.files)}
+              />
+              <button
+                type="button"
+                aria-label="Lampirkan foto atau file"
+                onClick={() => fileInput.current?.click()}
+                className="grid size-8 place-items-center rounded-full border text-muted-foreground hover:text-foreground hover:bg-secondary"
+              >
+                <Plus className="size-4" />
+              </button>
+              <button
+                type="button"
+                aria-label={listening ? "Hentikan dikte" : "Dikte suara"}
+                onClick={toggleMic}
+                className={cn(
+                  "grid size-8 place-items-center rounded-full border transition-colors",
+                  listening ? "border-primary bg-primary text-primary-foreground animate-pulse" : "text-muted-foreground hover:text-foreground hover:bg-secondary"
+                )}
+              >
+                <Mic className="size-4" />
+              </button>
             </div>
             <div className="flex flex-1 items-center gap-2 min-w-48 justify-end">
               <Label htmlFor="project-name" className="label-mono text-muted-foreground shrink-0">Project name</Label>
@@ -213,21 +300,30 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
       </Step>
 
       <div className="sticky bottom-24 z-20 sm:bottom-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-navy p-3 pl-5 text-navy-foreground shadow-float">
-        <p className="min-w-0 text-sm">
-          <span className="font-semibold">{tool?.name}</span>
-          <span className="opacity-70"> · {model?.name} · {mode?.name} Mode</span>
-          <span className="ml-2 inline-flex items-center gap-1 font-mono text-xs"><Coins className="size-3.5" />{mode?.cost} kredit</span>
-        </p>
-        {short ? (
-          <Button asChild variant="secondary"><Link to="/credits">Kredit tidak cukup — lihat kredit</Link></Button>
-        ) : (
-          <Button type="submit" disabled={create.isPending} className="bg-brand text-primary-foreground hover:opacity-90">
-            {create.isPending ? <Loader2 className="animate-spin" /> : null}
-            Start Creating <ArrowRight />
-          </Button>
-        )}
+        <div className="flex items-center gap-3">
+          <Coins className="size-5 text-brand" />
+          <div className="text-xs">
+            <p className="font-semibold">{mode?.name ?? "Pilih mode"}</p>
+            <p className="text-navy-foreground/70">
+              Biaya build: <span className="font-mono text-foreground">{mode?.cost ?? 0}</span> kredit
+              {balance !== undefined ? <span> • Saldo: <span className="font-mono">{balance}</span></span> : null}
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center gap-2">
+          {short ? (
+            <Button asChild size="sm" variant="destructive">
+              <Link to="/credits">Beli Kredit</Link>
+            </Button>
+          ) : (
+            <Button type="submit" disabled={create.isPending || !prompt.trim()} className="bg-brand text-primary-foreground hover:opacity-90">
+              {create.isPending ? <Loader2 className="animate-spin" /> : <ArrowRight />}
+              Mulai Build
+            </Button>
+          )}
+        </div>
       </div>
     </form>
   );
-                                             }
-  
+    }
+      
