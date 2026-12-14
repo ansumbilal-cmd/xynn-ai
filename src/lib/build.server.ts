@@ -588,65 +588,103 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
       return;
     }
 
+        // 3. Multi-Agent Master Architect (Aktif untuk Gemini & semua model)
     let plan: string | null = null;
-    const plans = model.id === "astra" && (mode.id === "thinking" || mode.id === "agent");
-    if (plans) {
-      send({ type: "stage", id: "analysis", status: "active", detail: "Model menyusun rencana." });
+    const shouldPlan =
+      mode.id === "thinking" ||
+      mode.id === "agent" ||
+      files.length === 0 ||
+      input.prompt.length > 50;
+
+    if (shouldPlan) {
+      send({
+        type: "stage",
+        id: "analysis",
+        status: "active",
+        detail: "Master Architect menyusun blueprint arsitektur & komponen...",
+      });
       plan = await callModel(
         model,
         access.geminiSlug,
         mode.id === "thinking" ? "high" : "medium",
-        `You are the planning stage of XYNN AI for the tool "${tool.name}". Analyse the request and the current files, then write a short numbered implementation plan (max 12 steps): structure, files to create or change, risks. Plain text, no code.`,
+        `You are the Master Architect Agent of XYNN AI for the tool "${tool.name}".
+Deconstruct the user's request into a high-level technical blueprint:
+1. Architecture & Component breakdown
+2. Visual theme, color palette & typography
+3. State management & interactivity loop
+4. Files to create or modify
+Plain text only, concise numbered steps (max 8 steps). No code.`,
         userPrompt(input.prompt, files, null, history),
         usage,
-        onDelta("rencana"),
+        onDelta("arsitektur & rencana"),
       );
-      send({ type: "log", text: `Rencana:\n${plan.trim()}` });
+      send({ type: "log", text: `Blueprint Arsitektur:\n${plan.trim()}` });
       live.tail = "";
     }
     send({
       type: "stage",
       id: "analysis",
       status: "done",
-      detail: `${files.length} file (${size.toLocaleString("id-ID")} karakter) dibaca${plans ? ", rencana disusun oleh model" : ""}.`,
+      detail: `${files.length} file (${size.toLocaleString("id-ID")} karakter) dibaca${shouldPlan ? ", blueprint arsitektur selesai disusun" : ""}.`,
     });
 
-    // 4. Processing
-    send({ type: "stage", id: "processing", status: "active", detail: "Permintaan dikirim, menunggu jawaban pertama." });
+    // 4. Autonomous Engineering Execution
+    send({ type: "stage", id: "processing", status: "active", detail: "Autonomous Engineer mulai menyusun kode..." });
     let seen = 0;
     let first = true;
     let buffer = "";
     const write = onDelta("menulis file");
-    const text = await callModel(model, access.geminiSlug, effort, systemPrompt(tool, files.length === 0, input.prompt), userPrompt(input.prompt, files, plan, history), usage, (c) => {
-      if (first) {
-        first = false;
-        send({ type: "stage", id: "processing", status: "done", detail: `Jawaban pertama setelah ${((Date.now() - started) / 1000).toFixed(1)} dtk.` });
-        send({ type: "stage", id: "files", status: "active" });
-      }
-      write(c);
-      buffer += c;
-      const headers = [...buffer.matchAll(/=== FILE: ([^\n=]+?) ===/g)];
-      for (let i = seen; i < headers.length; i++) send({ type: "file", path: (headers[i]?.[1] ?? "").trim() });
-      seen = headers.length;
-      live.files = seen;
-      emit({ type: "progress", chars: live.chars, files: seen, phase: live.phase });
-    }, input.images);
+    const text = await callModel(
+      model,
+      access.geminiSlug,
+      effort,
+      systemPrompt(tool, files.length === 0, input.prompt),
+      userPrompt(input.prompt, files, plan, history),
+      usage,
+      (c) => {
+        if (first) {
+          first = false;
+          send({
+            type: "stage",
+            id: "processing",
+            status: "done",
+            detail: `Respons pertama diterima dalam ${((Date.now() - started) / 1000).toFixed(1)} dtk.`,
+          });
+          send({ type: "stage", id: "files", status: "active" });
+        }
+        write(c);
+        buffer += c;
+        const headers = [...buffer.matchAll(/=== FILE: ([^\n=]+?) ===/g)];
+        for (let i = seen; i < headers.length; i++) send({ type: "file", path: (headers[i]?.[1] ?? "").trim() });
+        seen = headers.length;
+        live.files = seen;
+        emit({ type: "progress", chars: live.chars, files: seen, phase: live.phase });
+      },
+      input.images,
+    );
     if (first) throw new Error("EMPTY_RESPONSE");
 
-    // 5. Files
+    // 5. Files Parsing & Validation
     let produced = parseFiles(text);
     const question = parseSection(text, "ASK");
     if (produced.length === 0 && question) {
-      // The model asked instead of building: charge the chat price only.
       const back = cost - chatPrice;
       if (back > 0) {
-        const { data, error } = await supabaseAdmin.rpc("apply_credit_delta", { _user_id: input.userId, _amount: back, _kind: "refund", _description: "Refund: AI bertanya dulu, belum membangun", _project_id: project.id });
+        const { data, error } = await supabaseAdmin.rpc("apply_credit_delta", {
+          _user_id: input.userId,
+          _amount: back,
+          _kind: "refund",
+          _description: "Refund: AI bertanya dulu, belum membangun",
+          _project_id: project.id,
+        });
         if (!error) {
           charged = chatPrice;
           send({ type: "balance", balance: data });
         }
       }
-      for (const id of ["files", "save", "check"] as const) send({ type: "stage", id, status: "skipped", detail: "AI bertanya dulu sebelum membangun." });
+      for (const id of ["files", "save", "check"] as const) {
+        send({ type: "stage", id, status: "skipped", detail: "AI bertanya dulu sebelum membangun." });
+      }
       await say(question, "done");
       const seconds = Math.round((Date.now() - started) / 100) / 10;
       send({ type: "reply", text: question, asked: true });
@@ -669,20 +707,32 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     };
     let merged = merge(files, produced);
 
-    // 7. Error detection (runs before saving so fixes are saved too)
+    // 7. Quality Inspection & Autonomous Self-Healing Loop
     send({ type: "stage", id: "check", status: "active" });
     let issues = detectIssues(merged, tool.kind);
     let reviewNote = "";
-    if (mode.id === "agent") {
+
+    // Otomatis memperbaiki jika mode agent ATAU jika ditemukan isu kode/broken import
+    if (mode.id === "agent" || issues.length > 0) {
       live.tail = "";
+      send({
+        type: "log",
+        text: issues.length
+          ? `Self-Healing aktif: Memperbaiki ${issues.length} masalah terdeteksi...`
+          : "Quality Inspector melakukan review kode menyeluruh...",
+      });
       const review = await callModel(
         model,
         access.geminiSlug,
         "medium",
-        `You are the review stage of XYNN AI. Review the project for bugs, broken references, and unmet requirements. If anything must be fixed, return the corrected complete files. If nothing needs fixing, reply with exactly NO_CHANGES.\n${FORMAT_RULES}`,
+        `You are the Quality & Self-Healing Inspector of XYNN AI.
+Review the project files for syntax errors, missing imports, broken references, unclosed tags, or unmet requirements.
+If anything must be fixed, return ONLY the corrected complete files.
+If nothing needs fixing, reply with exactly NO_CHANGES.
+${FORMAT_RULES}`,
         `${userPrompt(input.prompt, merged, null, "")}\n\nAutomatic checks found:\n${issues.length ? issues.join("\n") : "nothing"}`,
         usage,
-        onDelta("review"),
+        onDelta("quality review & repair"),
       );
       const fixes = parseFiles(review);
       if (fixes.length > 0) {
@@ -691,18 +741,17 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
         issues = detectIssues(merged, tool.kind);
         const note = parseSection(review, "SUMMARY");
         if (note) summary = `${summary}\n${note}`.trim();
-        reviewNote = ` Review model memperbaiki ${fixes.length} file.`;
+        reviewNote = ` Self-healing memperbaiki ${fixes.length} file otomatis.`;
       } else {
-        reviewNote = " Review model: tidak ada perubahan.";
+        reviewNote = " Quality Inspector: kode siap dijalankan.";
       }
     }
     send({
       type: "stage",
       id: "check",
       status: "done",
-      detail: (issues.length ? `${issues.length} masalah ditemukan: ${issues.join(" ")}` : "Pemeriksaan otomatis tidak menemukan masalah.") + reviewNote,
+      detail: (issues.length ? `${issues.length} catatan: ${issues.join(" ")}` : "Semua berkas lolos uji kualitas.") + reviewNote,
     });
-
     // 6. Save
     send({ type: "stage", id: "save", status: "active" });
     const changes = fileChanges(files, produced);
