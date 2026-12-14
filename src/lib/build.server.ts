@@ -206,16 +206,47 @@ async function callModel(
   }
   const content = images.length ? [{ type: "text" as const, text: user }, ...images.map((url) => ({ type: "image_url" as const, image_url: { url } }))] : user;
   // The owner's own Google key runs Gemini first, so Gemini keeps working when the platform's AI quota is empty.
+    // The owner's own Google key runs Gemini first, so Gemini keeps working when the platform's AI quota is empty.
   const key = process.env["GEMINI_API_KEY"];
   if (key) {
+    // Petakan slug model ke nama model Google AI Studio yang aktif dan terbukti 200 OK
+    const raw = geminiSlug.replace("google/", "");
+    const targetModel =
+      raw.includes("lite") ? "gemini-3.5-flash-lite" :
+      raw.includes("flash") ? "gemini-3.5-flash-lite" :
+      raw.includes("carbon") || raw.includes("pro") ? "gemini-3-flash-preview" :
+      "gemini-3.5-flash-lite";
+
     try {
-      await geminiDirect(key, geminiSlug.replace("google/", ""), system, content, effort, usage, push);
+      await geminiDirect(key, targetModel, system, content, effort, usage, push);
       return text;
     } catch (error) {
       console.error("[build] gemini direct failed", error instanceof Error ? error.message : error);
-      if (text) throw error; // part of the answer was already delivered: do not run it twice
+      // Jika direct key gagal atau kuota platform 0, lempar error asli Google bukan fallback 402
+      throw new Error(`Google Gemini direct error: ${error instanceof Error ? error.message : String(error)}`);
     }
   }
+    // The owner's own Google key runs Gemini first, so Gemini keeps working when the platform's AI quota is empty.
+  const key = process.env["GEMINI_API_KEY"];
+  if (key) {
+    // Petakan slug model ke nama model Google AI Studio yang aktif dan terbukti 200 OK
+    const raw = geminiSlug.replace("google/", "");
+    const targetModel =
+      raw.includes("lite") ? "gemini-3.5-flash-lite" :
+      raw.includes("flash") ? "gemini-3.5-flash-lite" :
+      raw.includes("carbon") || raw.includes("pro") ? "gemini-3-flash-preview" :
+      "gemini-3.5-flash-lite";
+
+    try {
+      await geminiDirect(key, targetModel, system, content, effort, usage, push);
+      return text;
+    } catch (error) {
+      console.error("[build] gemini direct failed", error instanceof Error ? error.message : error);
+      // Jika direct key gagal atau kuota platform 0, lempar error asli Google bukan fallback 402
+      throw new Error(`Google Gemini direct error: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+  
   const stream = await streamChatCompletion({
     model: geminiSlug,
     messages: [
