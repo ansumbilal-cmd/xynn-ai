@@ -39,16 +39,18 @@ export const GEMINI_SKILLS = {
 - Selalu sediakan tombol Restart/Main Lagi dan skor saat Game Over.`,
   },
 
-  motionGraphic: {
+    motionGraphic: {
     id: "motion-graphic",
     name: "Motion Graphic & Kinetic Typography",
     instructions: `[SKILL: MOTION GRAPHIC]
-- Gaya Visual: Modern UI Motion Graphic & Kinetic Typography (kualitas studio kreatif kelas atas).
+- Gaya Visual: Modern UI Motion Graphic & Kinetic Typography (kualitas studio kreatif kelas atas, rasio 9:16 untuk vertikal atau 16:9 untuk horizontal).
 - Palet: Dark navy/obsidian (#0a0b10), pendar neon toska/electric blue/emerald (#10b981, #06b6d4, #6366f1), kartu glassmorphism (backdrop-filter: blur), dan grid halus.
 - Engine: Impor GSAP via CDN ESM (https://esm.sh/gsap). Buat timeline terstruktur (gsap.timeline()) dengan easing halus (power3.out, power4.inOut, back.out(1.7)).
-- Elemen Kunci: Pill badge bergerak, search bar interaktif, kursor melayang bertuliskan peran, kartu 3D melayang bertingkat, dan floating action bar.
-- Wajib sertakan tombol [Putar Ulang Animasi / Replay] di pojok kanan atas agar pengguna bisa memutar ulang timeline tanpa me-refresh halaman.`,
+- Kontrol UI Wajib:
+  1. Tombol [Putar Ulang Animasi / Replay] di pojok kanan atas.
+  2. Tombol [Download Video / Export Video] yang memanfaatkan HTML5 Canvas / MediaRecorder API browser (captureStream 60 FPS) untuk merekam animasi dari detik 0 dan otomatis men-download file video (WebM/MP4) langsung ke galeri perangkat pengguna.`,
   },
+
 
   uiux: {
     id: "uiux-design",
