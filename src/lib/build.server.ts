@@ -204,6 +204,7 @@ async function callModel(
     }
     return text;
   }
+  
   const content = images.length ? [{ type: "text" as const, text: user }, ...images.map((url) => ({ type: "image_url" as const, image_url: { url } }))] : user;
     // The owner's own Google key runs Gemini first, so Gemini keeps working when the platform's AI quota is empty.
   
