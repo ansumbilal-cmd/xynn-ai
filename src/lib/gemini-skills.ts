@@ -8,6 +8,7 @@ export interface ActiveSkill {
 
 /**
  * ADVANCED SKILLS ARCHITECTURE FOR GEMINI AI IN XYNN AI
+ * Termasuk Standar Motion Graphic DMVTKN & 2.5D Cartoon Storyteller
  */
 export const GEMINI_SKILLS = {
   coreIntelligence: {
@@ -41,14 +42,30 @@ export const GEMINI_SKILLS = {
 
   motionGraphic: {
     id: "motion-graphic",
-    name: "Motion Graphic & Kinetic Typography",
-    instructions: `[SKILL: MOTION GRAPHIC]
-- Gaya Visual: Modern UI Motion Graphic & Kinetic Typography (kualitas studio kreatif kelas atas, rasio 9:16 untuk vertikal atau 16:9 untuk horizontal).
-- Palet: Dark navy/obsidian (#0a0b10), pendar neon toska/electric blue/emerald (#10b981, #06b6d4, #6366f1), kartu glassmorphism (backdrop-filter: blur), dan grid halus.
-- Engine: Impor GSAP via CDN ESM (https://esm.sh/gsap). Buat timeline terstruktur (gsap.timeline()) dengan easing halus (power3.out, power4.inOut, back.out(1.7)).
+    name: "Motion Graphic by DMVTKN (Kinetic Typography & Explainer)",
+    instructions: `[SKILL: MOTION GRAPHIC BY DMVTKN]
+- Spesifikasi Format & Rasio:
+  * Selalu format portrait vertikal 9:16 (1080x1920 atau responsif di viewport HP) untuk Reels, TikTok, dan Shorts.
+  * AREA AMAN (Safe Zone): Jaga elemen teks dan visual utama berada minimal 120px dari atas, 300px dari bawah (area tombol & caption TikTok/Reels), dan 60px dari sisi kiri-kanan.
+- Gaya Visual (Editorial Modern):
+  * Latar bersih & kontras: Obsidian / Dark Navy (#0a0b10) atau Clean Minimalis.
+  * Tipografi berani & tegas: Huruf besar tebal dengan tingkatan hierarki yang kuat.
+  * 1 warna aksen terang kontras (kuning elektrik #facc15, neon cyan #06b6d4, atau emerald #10b981).
+  * Layering dinamis: Bentuk geometris, kartu glassmorphism (backdrop-filter: blur), kedalaman bayangan (drop-shadow), dan garis aksen. Hindari kesan slideshow statis!
+- Kinetic Typography:
+  * Teks ikut bercerita: Pecah narasi menjadi frasa pendek (3-5 kata), jangan tampilkan satu paragraf sekaligus.
+  * Animasi teks: Reveal lewat mask, scale-in dengan sedikit pantulan (overshoot bounce back.out(1.7)), teks keluar dari balik objek.
+  * Ukur / batasi lebar teks dengan CSS clamp() agar kata tidak terpotong di tepi layar.
+- Timeline & Easing:
+  * Impor GSAP via CDN ESM (https://esm.sh/gsap).
+  * Susun adegan terstruktur dengan gsap.timeline(): Hook di 3 detik pertama, 2-3 poin inti, penutup yang membekas (durasi total maksimal 60 detik).
+  * Easing alami: power3.out, power4.inOut, back.out(1.7).
+- Sinkronisasi Audio & Voiceover:
+  * Narasi Suara: Gunakan window.speechSynthesis (Web Speech API) bahasa Indonesia ("id-ID") untuk membacakan narasi per adegan.
+  * Musik Latar (Web Audio API): Sintesis pad akor ambient lembut dengan auto-ducking (volume musik mengecil saat suara narator aktif).
 - Kontrol UI Wajib:
-  1. Tombol [Putar Ulang Animasi / Replay] di pojok kanan atas.
-  2. Tombol [Download Video / Export Video] yang memanfaatkan HTML5 Canvas / MediaRecorder API browser (captureStream 60 FPS) untuk merekam animasi dari detik 0 dan otomatis men-download file video (WebM/MP4) langsung ke galeri perangkat pengguna.`,
+  1. Tombol [Putar Ulang / Replay] di pojok kanan atas.
+  2. Tombol [Download Video MP4] yang menangkap Canvas/MediaStream menggunakan MediaRecorder API browser (captureStream 30 FPS) untuk langsung mengunduh video MP4/WebM bersih tanpa watermark siap upload.`,
   },
 
   cartoon25D: {
@@ -156,14 +173,23 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
     skills.push(GEMINI_SKILLS.creativeDirector);
   }
 
-  // Motion Graphic & Kinetic Typography
+  // Motion Graphic & Kinetic Typography (Standar DMVTKN)
   if (
     tool.id === "motion-designer" ||
     tool.id === "design-studio" ||
     p.includes("motion") ||
     p.includes("kinetic") ||
     p.includes("gsap") ||
-    p.includes("typography")
+    p.includes("typography") ||
+    p.includes("video") ||
+    p.includes("reels") ||
+    p.includes("tiktok") ||
+    p.includes("shorts") ||
+    p.includes("explainer") ||
+    p.includes("dmvtkn") ||
+    p.includes("animasi") ||
+    p.includes("iklan") ||
+    p.includes("promo")
   ) {
     skills.push(GEMINI_SKILLS.motionGraphic);
     skills.push(GEMINI_SKILLS.creativeDirector);
