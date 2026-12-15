@@ -15,7 +15,20 @@ export interface BuildFile {
 
 const FILE_RE = /=== FILE: ([^\n=]+?) ===\r?\n([\s\S]*?)\r?\n=== END FILE ===/g;
 const PATH_RE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,80}$/;
-const GEMINI_SLUGS = ["google/gemini-3.1-flash-lite", "google/gemini-3.8-flash", "google/gemini-4-argon", "google/gemini-4-hydrogen", "google/gemini-4-carbon"] as const;
+/** Every Gemini the app may run. Which one a user gets is set per plan in plans.gemini_slug. */
+const GEMINI_SLUGS = [
+  "google/gemini-2.5-flash-lite",
+  "google/gemini-2.5-flash",
+  "google/gemini-3.1-flash-lite",
+  "google/gemini-3.5-flash",
+  "google/gemini-3.8-flash",
+  "google/gemini-4-hydrogen",
+  "google/gemini-4-argon",
+  "google/gemini-4-carbon",
+] as const;
+/** Models Google AI Studio also serves under the same name, so GEMINI_API_KEY can run them directly.
+ * The gemini-4 codenames and 3.8 run only through the Lovable AI gateway. */
+const DIRECT_GEMINI = new Set<string>(["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash"]);
 type GeminiSlug = (typeof GEMINI_SLUGS)[number];
 /** A running build with no sign of life for this long is treated as interrupted and refunded. */
 export const STALE_MS = 45_000;
@@ -210,26 +223,19 @@ async function callModel(
   const content = images.length ? [{ type: "text" as const, text: user }, ...images.map((url) => ({ type: "image_url" as const, image_url: { url } }))] : user;
     // The owner's own Google key runs Gemini first, so Gemini keeps working when the platform's AI quota is empty.
   
+  // The owner's own Google key runs Gemini first when Google serves that model; otherwise, or when Google refuses, the gateway runs it.
   const key = process.env["GEMINI_API_KEY"];
-  if (key) {
-    // Petakan slug model ke nama model Google AI Studio yang aktif dan terbukti 200 OK
-    const raw = geminiSlug.replace("google/", "");
-    const targetModel =
-      raw.includes("lite") ? "gemini-3.5-flash-lite" :
-      raw.includes("flash") ? "gemini-3.5-flash-lite" :
-      raw.includes("carbon") || raw.includes("pro") ? "gemini-3-flash-preview" :
-      "gemini-3.5-flash-lite";
-
+  const direct = geminiSlug.replace("google/", "");
+  if (key && DIRECT_GEMINI.has(direct)) {
     try {
-      await geminiDirect(key, targetModel, system, content, effort, usage, push);
+      await geminiDirect(key, direct, system, content, effort, usage, push);
       return text;
     } catch (error) {
-      console.error("[build] gemini direct failed", error instanceof Error ? error.message : error);
-      // Jika direct key gagal atau kuota platform 0, lempar error asli Google bukan fallback 402
-      throw new Error(`Google Gemini direct error: ${error instanceof Error ? error.message : String(error)}`);
+      console.error("[build] gemini direct failed, using gateway", error instanceof Error ? error.message : error);
+      if (text) throw error; // part of the answer was already delivered: do not run it twice
     }
   }
-    
+
   const stream = await streamChatCompletion({
     model: geminiSlug,
     messages: [
@@ -396,6 +402,8 @@ function safeMessage(error: unknown): string {
     return "Layanan AI gagal merespons.";
   }
   console.error("[build] error", error);
+  if (error instanceof Error && error.message === "EMPTY_RESPONSE") return "Model tidak mengirim jawaban. Coba lagi atau ganti mode.";
+  if (error instanceof Error && error.message.startsWith("Google")) return `Gemini (kunci Google) gagal: ${error.message.slice(0, 200)}`;
   return "Terjadi kesalahan di server.";
 }
 
@@ -622,11 +630,9 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
 
         // 3. Multi-Agent Master Architect (Aktif untuk Gemini & semua model)
     let plan: string | null = null;
-    const shouldPlan =
-      mode.id === "thinking" ||
-      mode.id === "agent" ||
-      files.length === 0 ||
-      input.prompt.length > 50;
+    // Only the deep modes add a planning call: an extra call on every build doubled the run time
+    // and made long runs get cut off ("Sambungan ke server terputus").
+    const shouldPlan = mode.id === "thinking" || mode.id === "agent";
 
     if (shouldPlan) {
       send({
