@@ -31,3 +31,6 @@ use the editor.
 
 ## Workspace runs
 - AI runs are started only through `src/lib/run-store.ts` (module-level store), never with a fetch inside a screen. Why: a run must survive leaving the workspace; a run found `running` in `builds` without a local run is shown from its saved row and settled via `settleBuilds` when its heartbeat goes silent.
+
+## Gemini model routing
+- `plans.gemini_slug` stores plan labels, not model names; `src/lib/build.server.ts` resolves each label to the model the owner's Google key serves first and falls back to the Lovable AI gateway only when that key cannot run it. Why: the platform's shared AI quota can be empty while the owner's own key still works, and the gateway rejects any name it does not list.
