@@ -25,6 +25,7 @@ export async function verifyUser(request: Request): Promise<string | null> {
   const token = header.startsWith("Bearer ") ? header.slice(7) : "";
   if (!token) return null;
   try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data, error } = await supabaseAdmin.auth.getUser(token);
     if (error || !data.user) return null;
     return data.user.id;
