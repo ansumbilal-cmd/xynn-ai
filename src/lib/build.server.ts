@@ -1,4 +1,3 @@
-import { createClient } from "@supabase/supabase-js";
 import { GatewayError, streamChatCompletion, streamMessage, streamResponse } from "@lovable.dev/ai-gateway";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { gameToolFor, getMode, getModel, getTool, type BuildEvent, type FileChange, type ModeDef, type ModelDef, type RunKind, type ToolDef } from "./catalog";
@@ -15,21 +14,16 @@ export interface BuildFile {
 
 const FILE_RE = /=== FILE: ([^\n=]+?) ===\r?\n([\s\S]*?)\r?\n=== END FILE ===/g;
 const PATH_RE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,80}$/;
-/** Every Gemini the app may run. Which one a user gets is set per plan in plans.gemini_slug. */
-const GEMINI_SLUGS = [
-  "google/gemini-2.5-flash-lite",
-  "google/gemini-2.5-flash",
-  "google/gemini-3.1-flash-lite",
-  "google/gemini-3.5-flash",
-  "google/gemini-3.8-flash",
-  "google/gemini-4-hydrogen",
-  "google/gemini-4-argon",
-  "google/gemini-4-carbon",
-] as const;
-/** Models Google AI Studio also serves under the same name, so GEMINI_API_KEY can run them directly.
- * The gemini-4 codenames and 3.8 run only through the Lovable AI gateway. */
-const DIRECT_GEMINI = new Set<string>(["gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-3.1-flash-lite", "gemini-3.5-flash"]);
+/** Every Gemini name a plan row may store. Which one a user gets is set per plan in plans.gemini_slug. */
+const GEMINI_SLUGS = ["google/gemini-3.1-flash-lite", "google/gemini-4-hydrogen", "google/gemini-4-carbon"] as const;
 type GeminiSlug = (typeof GEMINI_SLUGS)[number];
+/** The model name the owner's own Google key serves for each plan slug, so Gemini runs without platform quota.
+ * A plan with no entry here runs through the Lovable AI gateway under its own name. */
+const DIRECT_MODEL: Partial<Record<GeminiSlug, string>> = {
+  "google/gemini-3.1-flash-lite": "gemini-3.1-flash-lite",
+  "google/gemini-4-hydrogen": "gemini-3.5-flash",
+  "google/gemini-4-carbon": "gemini-3-flash-preview",
+};
 /** A running build with no sign of life for this long is treated as interrupted and refunded. */
 export const STALE_MS = 45_000;
 
@@ -141,7 +135,7 @@ export async function resolveAccess(userId: string): Promise<Access> {
     .select("id, name, models, gemini_slug, daily_credits, monthly_credits, watermark")
     .eq("id", planId ?? "free")
     .maybeSingle();
-  const slug = GEMINI_SLUGS.find((s) => s === plan?.gemini_slug) ?? "google/gemini-3.8-flash";
+  const slug = GEMINI_SLUGS.find((s) => s === plan?.gemini_slug) ?? "google/gemini-3.1-flash-lite";
   return {
     planId: plan?.id ?? "free",
     planName: plan?.name ?? "Free",
@@ -225,8 +219,8 @@ async function callModel(
   
   // The owner's own Google key runs Gemini first when Google serves that model; otherwise, or when Google refuses, the gateway runs it.
   const key = process.env["GEMINI_API_KEY"];
-  const direct = geminiSlug.replace("google/", "");
-  if (key && DIRECT_GEMINI.has(direct)) {
+  const direct = DIRECT_MODEL[geminiSlug];
+  if (key && direct) {
     try {
       await geminiDirect(key, direct, system, content, effort, usage, push);
       return text;
