@@ -1,3 +1,4 @@
+import { unzipSync, strFromU8 } from "fflate";
 import { useState, useEffect } from "react";
 import { Link, createFileRoute } from "@tanstack/react-router";
 import { motion } from "motion/react";
@@ -35,9 +36,41 @@ function ToolsPage() {
     setTimeout(() => setSavedSuccess(false), 2500);
   }
 
-  function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+
+    // Jika file ZIP (.zip)
+    if (file.name.endsWith(".zip") || file.type.includes("zip")) {
+      try {
+        const buffer = await file.arrayBuffer();
+        const unzipped = unzipSync(new Uint8Array(buffer));
+        let extractedText = "";
+
+        for (const [relativePath, fileData] of Object.entries(unzipped)) {
+          if (relativePath.startsWith("__MACOSX/") || relativePath.includes(".DS_Store") || relativePath.endsWith("/")) {
+            continue;
+          }
+          const text = strFromU8(fileData);
+          if (!text.includes("\u0000")) {
+            extractedText += `\n\n=== FILE: ${relativePath} ===\n${text.slice(0, 15000)}`;
+          }
+        }
+
+        if (extractedText.trim()) {
+          const combined = customVault ? `${customVault}${extractedText}` : extractedText.trim();
+          setCustomVault(combined);
+          localStorage.setItem(VAULT_STORAGE_KEY, combined);
+          setSavedSuccess(true);
+          setTimeout(() => setSavedSuccess(false), 2500);
+        }
+      } catch (err) {
+        console.error("Gagal membaca zip:", err);
+      }
+      return;
+    }
+
+    // Jika file teks biasa (.md, .txt, .json)
     const reader = new FileReader();
     reader.onload = (event) => {
       const content = event.target?.result as string;
