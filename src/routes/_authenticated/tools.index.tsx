@@ -190,9 +190,9 @@ function ToolsPage() {
                 </div>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-full border bg-secondary px-4 py-2 text-xs font-semibold hover:border-primary transition-colors">
                   <Upload className="size-3.5" />
-                  Upload Vault File (.md)
-                  <input type="file" accept=".md,.txt,.json" onChange={handleFileUpload} className="hidden" />
-                </label>
+                   Upload Vault (.md / .zip)
+                  <input type="file" accept=".md,.txt,.json,.zip" onChange={handleFileUpload} className="hidden" />
+               </label>
               </div>
 
               <textarea
