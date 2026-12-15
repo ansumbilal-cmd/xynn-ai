@@ -134,16 +134,25 @@ function Workspace() {
     end.current?.scrollIntoView({ block: "end" });
   }, [count, run?.text, run?.events.length, running?.id, tab]);
 
-  const send = useCallback((text: string, as: RunKind, files: Attachment[]) => {
+    const send = useCallback((text: string, as: RunKind, files: Attachment[]) => {
     if (!text.trim()) return;
+
+    // Baca instruksi dari Brankas Skill jika ada
+    const vaultCustom = typeof window !== "undefined" ? localStorage.getItem("xynn:custom_vault_instruction") : null;
+    const finalFiles = [...files];
+    if (vaultCustom && vaultCustom.trim()) {
+      finalFiles.push({ name: "vault-instruction.md", content: vaultCustom.trim() });
+    }
+
     const ok = startRun({
       projectId,
-      prompt: withAttachments(text.trim(), files.map((f) => (f.image ? { name: f.name, content: "(foto terlampir, lihat gambarnya)" } : f))),
+      prompt: withAttachments(text.trim(), finalFiles.map((f) => (f.image ? { name: f.name, content: "(foto terlampir, lihat gambarnya)" } : f))),
       kind: as,
       images: files.flatMap((f) => (f.image ? [f.image] : [])),
       baseCount: count,
       queryClient,
     });
+
     if (!ok) {
       toast.error("Masih ada proses lain yang berjalan. Tunggu sampai selesai.");
       return;
