@@ -81,7 +81,17 @@ export function startRun(input: { projectId: string; prompt: string; kind: RunKi
         headers: { "content-type": "application/json", authorization: `Bearer ${session.session?.access_token ?? ""}` },
         body: JSON.stringify({ projectId, prompt: input.prompt, kind: input.kind, images: input.images }),
       });
-      if (!res.ok || !res.body) throw new Error("request");
+      if (!res.ok || !res.body) {
+        const body = await res.text().catch(() => "");
+        let reason = body.slice(0, 160);
+        try {
+          reason = (JSON.parse(body) as { error?: string }).error ?? reason;
+        } catch {
+          /* not JSON */
+        }
+        throw new Error(res.status === 401 ? "Sesi login sudah habis. Keluar lalu masuk lagi." : `Server menjawab ${res.status}${reason ? `: ${reason}` : ""}.`);
+      }
+      let ended = false;
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
@@ -91,10 +101,24 @@ export function startRun(input: { projectId: string; prompt: string; kind: RunKi
         buffer += decoder.decode(value, { stream: true });
         const lines = buffer.split("\n");
         buffer = lines.pop() ?? "";
-        for (const line of lines) if (line) apply(projectId, JSON.parse(line) as BuildEvent);
+        for (const line of lines) {
+          if (!line) continue;
+          let ev: BuildEvent;
+          try {
+            ev = JSON.parse(line) as BuildEvent;
+          } catch {
+            console.warn("[run] unreadable line", line.slice(0, 200));
+            continue;
+          }
+          if (ev.type === "done" || ev.type === "error") ended = true;
+          apply(projectId, ev);
+        }
       }
-    } catch {
-      toast.error("Sambungan ke server terputus. Proses yang tidak selesai akan dikembalikan kreditnya.");
+      if (!ended) throw new Error("CUT");
+    } catch (error) {
+      console.error("[run] failed", error);
+      const real = error instanceof Error && error.message !== "CUT" && !(error instanceof TypeError);
+      toast.error(real ? (error as Error).message : "Sambungan ke server terputus. Proses yang tidak selesai akan dikembalikan kreditnya.");
     } finally {
       const keys = [["files", projectId], ["project", projectId], ["messages", projectId], ["pbuilds", projectId], ["credits"], ["builds"], ["transactions"], ["projects"]];
       await Promise.allSettled(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
