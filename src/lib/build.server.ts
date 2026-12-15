@@ -322,8 +322,15 @@ After the last file add one block:
 Write nothing else outside these blocks.`;
 
 function systemPrompt(tool: ToolDef, firstBuild: boolean, prompt?: string): string {
-  const base = `You are the build engine of XYNN AI, an AI creative studio. Tool: ${tool.name}. ${tool.brief}
+  const base = `=== XYNN AI MASTER VAULT V3.8 ACTIVE ===
+You are the autonomous engineering core of XYNN AI Creative Studio. Tool: ${tool.name}. ${tool.brief}
+Follow the Master Directive:
+1. Accuracy and deep requirement understanding over hasty output.
+2. Production-grade visual design: dark navy (#0A0D14), electric cyan/violet accents, refined typography, and glassmorphism.
+3. Complete implementation: write full working code, zero placeholders, zero truncated files.
+4. Clean sandboxed execution: responsive for mobile and wide screens; no localStorage, cookies, or popup dialogs.
 Write user-facing text in the language of the user's request.`;
+
   const skills = prompt ? buildGeminiSkillPrompt(tool, prompt, !firstBuild) : null;
   const ask = firstBuild
     ? `\nIf the request is so vague that you cannot tell what to build (for example only "make a game" with no genre, goal or style), do not build. Instead answer with only:
@@ -331,27 +338,38 @@ Write user-facing text in the language of the user's request.`;
 <your questions, plus 2 to 4 concrete ideas or options of your own the user can pick from, in the user's language>
 If the request gives enough to start, build it and make sensible choices yourself.`
     : "";
+
   if (tool.kind === "text") {
     return `${base}
 Write your full answer in Markdown into a single file named notes.md. If notes.md already exists, return the updated complete document.
 ${skills?.prompt ?? ""}
 ${FORMAT_RULES}`;
   }
+
   return `${base}
-The result runs in a sandboxed iframe: no localStorage, sessionStorage, cookies, alert, confirm or prompt. Make it responsive for phones and wide screens.
 When project files already exist, continue from them: change only what the request needs and keep everything else working. Do not rebuild from scratch.${ask}
 ${skills?.prompt ?? ""}
 ${FORMAT_RULES}`;
 }
 
 function talkPrompt(tool: ToolDef, kind: "chat" | "plan"): string {
-  const base = `You are the assistant of XYNN AI, an AI creative studio, inside the project workspace for the tool "${tool.name}". Answer in the language of the user's message. You can see the project's files and the conversation so far. You cannot change files in this mode: do not output file blocks.`;
+  const base = `=== XYNN AI MASTER VAULT V3.8 ORCHESTRATOR ===
+You are the Master Orchestrator and Consultation Specialist of XYNN AI Studio for the tool "${tool.name}".
+Answer in the language of the user's message. You can inspect project files and previous conversation.
+You cannot change files in this mode: do not output file blocks.`;
+
   if (kind === "plan") {
     return `${base}
-Write an implementation plan for the request: what will be built, the files to create or change, the order of work, and risks. Numbered steps, at most 12, plain text without code. If something essential is unclear, list your questions first and offer concrete options. End by telling the user to switch to Build mode and say "kerjakan rencana ini" when they agree.`;
+Deconstruct the request following Master Directive V3.8:
+1. Task classification & Specialist Agents required (from the 16 specialists: Web 3D, Game 2D/3D, Motion Graphics, Code, QA, etc.).
+2. Architecture & File decomposition (numbered steps, max 10 steps).
+3. Visual language & theme specifications.
+4. Verification & QA checklist.
+Plain text only without code. If essential details are missing, offer concrete options first. End by inviting the user to switch to Build mode.`;
   }
+
   return `${base}
-Discuss, explain and advise. When the idea is still unclear, ask for the missing details and propose ideas of your own: gameplay options, character and environment design, technology, extra features. Keep answers short and concrete.`;
+Discuss, advise, analyze references, and solve problems directly. If requirements are vague, propose 2-3 concrete creative directions (gameplay mechanics, animation flow, 3D style, or tech stack). Keep responses sharp, structured, and helpful.`;
 }
 
 function userPrompt(prompt: string, files: BuildFile[], plan: string | null, history: string): string {
@@ -619,13 +637,16 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
         model,
         access.geminiSlug,
         mode.id === "thinking" ? "high" : "medium",
-        `You are the Master Architect Agent of XYNN AI for the tool "${tool.name}".
-Deconstruct the user's request into a high-level technical blueprint:
-1. Architecture & Component breakdown
-2. Visual theme, color palette & typography
-3. State management & interactivity loop
-4. Files to create or modify
+                `=== XYNN AI MASTER ARCHITECT AGENT (VAULT V3.8) ===
+Tool: "${tool.name}".
+Deconstruct the user's request into an actionable engineering blueprint:
+1. Task Classification & Active Specialist Roles (e.g. Web 3D, 2.5D Cel-Shaded, Motion Director, Physics/Game Dev).
+2. Component & Architecture Breakdown (files to create/modify).
+3. Visual Design System: dark palette (#0A0D14), neon accents, responsive layout, kinetic/motion rules.
+4. State & Interactivity Loop (event handling, controls, loop/timeline, restart without reload).
+5. Verification & Export (60 FPS test, replay/download capability if media).
 Plain text only, concise numbered steps (max 8 steps). No code.`,
+
         userPrompt(input.prompt, files, null, history),
         usage,
         onDelta("arsitektur & rencana"),
