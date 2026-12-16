@@ -20,8 +20,18 @@ export interface LiveRun {
   chars: number;
 }
 
+export interface FailedRun {
+  projectId: string;
+  prompt: string;
+  kind: RunKind;
+  images: string[];
+  error: string;
+  failedAt: number;
+}
+
 const TAIL = 6000;
 const runs = new Map<string, LiveRun>();
+const failedRuns = new Map<string, FailedRun>();
 const listeners = new Set<() => void>();
 let pending: ReturnType<typeof setTimeout> | null = null;
 
@@ -51,6 +61,22 @@ export function useRun(projectId: string): LiveRun | undefined {
   );
 }
 
+export function useFailedRun(projectId: string): FailedRun | undefined {
+  return useSyncExternalStore(
+    (cb) => {
+      listeners.add(cb);
+      return () => listeners.delete(cb);
+    },
+    () => failedRuns.get(projectId),
+    () => undefined,
+  );
+}
+
+export function clearFailedRun(projectId: string) {
+  failedRuns.delete(projectId);
+  notify();
+}
+
 export function anyRunActive(): boolean {
   return runs.size > 0;
 }
@@ -70,6 +96,7 @@ function apply(projectId: string, ev: BuildEvent) {
 export function startRun(input: { projectId: string; prompt: string; kind: RunKind; images: string[]; baseCount: number; queryClient: QueryClient }): boolean {
   if (runs.size > 0) return false;
   const { projectId, queryClient } = input;
+  failedRuns.delete(projectId);
   runs.set(projectId, { projectId, kind: input.kind, prompt: input.prompt, startedAt: Date.now(), baseCount: input.baseCount, events: [], text: "", chars: 0 });
   notify();
 
@@ -118,7 +145,17 @@ export function startRun(input: { projectId: string; prompt: string; kind: RunKi
     } catch (error) {
       console.error("[run] failed", error);
       const real = error instanceof Error && error.message !== "CUT" && !(error instanceof TypeError);
-      toast.error(real ? (error as Error).message : "Sambungan ke server terputus. Proses yang tidak selesai akan dikembalikan kreditnya.");
+      const msg = real ? (error as Error).message : "Sambungan ke server terputus. Proses yang tidak selesai akan dikembalikan kreditnya.";
+      toast.error(msg);
+      // Simpan prompt yang gagal agar bisa dicoba ulang langsung tanpa ketik ulang
+      failedRuns.set(projectId, {
+        projectId,
+        prompt: input.prompt,
+        kind: input.kind,
+        images: input.images,
+        error: msg,
+        failedAt: Date.now(),
+      });
     } finally {
       const keys = [["files", projectId], ["project", projectId], ["messages", projectId], ["pbuilds", projectId], ["credits"], ["builds"], ["transactions"], ["projects"]];
       await Promise.allSettled(keys.map((queryKey) => queryClient.invalidateQueries({ queryKey })));
@@ -128,3 +165,4 @@ export function startRun(input: { projectId: string; prompt: string; kind: RunKi
   })();
   return true;
 }
+  
