@@ -19,18 +19,21 @@ const GEMINI_SLUGS = [
   "google/gemini-3.1-flash-lite",
   "google/gemini-3.5-flash",
   "google/gemini-3.6-flash",
-  "google/gemini-4-carbon",
+  "google/gemini-3.8-flash",
   "google/gemini-4-hydrogen",
 ] as const;
+
 type GeminiSlug = (typeof GEMINI_SLUGS)[number];
 
-/** The model name the owner's own Google key serves for each plan slug, so Gemini runs without platform quota. */
+/** 
+ * Mapping slug ke ID model resmi Google AI Studio (Free Tier)
+ */
 const DIRECT_MODEL: Partial<Record<GeminiSlug, string>> = {
   "google/gemini-3.1-flash-lite": "gemini-3.1-flash-lite",
   "google/gemini-3.5-flash": "gemini-3.5-flash-lite",
   "google/gemini-3.6-flash": "gemini-3.6-flash",
-  "google/gemini-4-carbon": "gemini-3.6-flash",
-  "google/gemini-4-hydrogen": "gemini-3.5-flash-lite",
+  "google/gemini-3.8-flash": "gemini-3.8-flash",
+  "google/gemini-4-hydrogen": "gemini-4-hydrogen",
 };
 
 /** A running build with no sign of life for this long is treated as interrupted and refunded. */
