@@ -317,6 +317,47 @@ function Workspace() {
             ) : null}
             <div ref={end} />
           </div>
+          
+          {failedRun && !run && !running && (
+          <div className="mx-auto mb-3 flex max-w-4xl items-center justify-between gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs text-foreground shadow-sm">
+            <div className="min-w-0 flex-1 truncate">
+              <span className="font-bold text-destructive">Koneksi sempat terputus:</span>{" "}
+              <span className="text-muted-foreground">{failedRun.prompt.slice(0, 70)}...</span>
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const { prompt: pText, kind: pKind, images: pImgs } = failedRun;
+                  clearFailedRun(projectId);
+                  send(pText, pKind, pImgs.map((img) => ({ name: "attachment.jpg", content: "", image: img })));
+                }}
+                className="rounded-lg bg-destructive px-3 py-1 font-semibold text-destructive-foreground hover:bg-destructive/90 transition-colors"
+              >
+                Coba Ulang
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPrompt(failedRun.prompt);
+                  clearFailedRun(projectId);
+                }}
+                className="rounded-lg border border-border bg-card px-2.5 py-1 text-foreground hover:bg-secondary transition-colors"
+              >
+                Salin ke Input
+              </button>
+              <button
+                type="button"
+                onClick={() => clearFailedRun(projectId)}
+                className="p-1 text-muted-foreground hover:text-foreground"
+                title="Tutup"
+              >
+                ✕
+              </button>
+            </div>
+          </div>
+        )}
+                   
           <WorkspaceComposer
             value={prompt}
             onChange={setPrompt}
@@ -372,47 +413,7 @@ function Workspace() {
       </div>
     </div>
   );
-}
-
-        {failedRun && !run && !running && (
-          <div className="mx-auto mb-3 flex max-w-4xl items-center justify-between gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs text-foreground shadow-sm">
-            <div className="min-w-0 flex-1 truncate">
-              <span className="font-bold text-destructive">Koneksi sempat terputus:</span>{" "}
-              <span className="text-muted-foreground">{failedRun.prompt.slice(0, 70)}...</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-2">
-              <button
-                type="button"
-                onClick={() => {
-                  const { prompt: pText, kind: pKind, images: pImgs } = failedRun;
-                  clearFailedRun(projectId);
-                  send(pText, pKind, pImgs.map((img) => ({ name: "attachment.jpg", content: "", image: img })));
-                }}
-                className="rounded-lg bg-destructive px-3 py-1 font-semibold text-destructive-foreground hover:bg-destructive/90 transition-colors"
-              >
-                Coba Ulang
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setPrompt(failedRun.prompt);
-                  clearFailedRun(projectId);
-                }}
-                className="rounded-lg border border-border bg-card px-2.5 py-1 text-foreground hover:bg-secondary transition-colors"
-              >
-                Salin ke Input
-              </button>
-              <button
-                type="button"
-                onClick={() => clearFailedRun(projectId)}
-                className="p-1 text-muted-foreground hover:text-foreground"
-                title="Tutup"
-              >
-                ✕
-              </button>
-            </div>
-          </div>
-        )}
+}        
 
 function UserBubble({ content }: { content: string }) {
   const { text, names } = splitAttachments(content);
