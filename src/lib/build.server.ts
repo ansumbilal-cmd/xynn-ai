@@ -15,15 +15,27 @@ export interface BuildFile {
 const FILE_RE = /=== FILE: ([^\n=]+?) ===\r?\n([\s\S]*?)\r?\n=== END FILE ===/g;
 const PATH_RE = /^[A-Za-z0-9_][A-Za-z0-9_./-]{0,80}$/;
 /** Every Gemini name a plan row may store. Which one a user gets is set per plan in plans.gemini_slug. */
-const GEMINI_SLUGS = ["google/gemini-3.1-flash-lite", "google/gemini-4-hydrogen", "google/gemini-4-carbon"] as const;
+const GEMINI_SLUGS = [
+  "google/gemini-3.1-flash-lite",
+  "google/gemini-3.5-flash",
+  "google/gemini-3.6-flash",
+  "google/gemini-3.8-flash",
+  "google/gemini-4-hydrogen",
+  "google/gemini-4-carbon",
+  "google/antigravity",
+] as const;
 type GeminiSlug = (typeof GEMINI_SLUGS)[number];
-/** The model name the owner's own Google key serves for each plan slug, so Gemini runs without platform quota.
- * A plan with no entry here runs through the Lovable AI gateway under its own name. */
+
 const DIRECT_MODEL: Partial<Record<GeminiSlug, string>> = {
   "google/gemini-3.1-flash-lite": "gemini-3.1-flash-lite",
-  "google/gemini-4-hydrogen": "gemini-3.5-flash",
+  "google/gemini-3.5-flash": "gemini-3.5-flash-lite",
+  "google/gemini-3.6-flash": "gemini-3.6-flash",
+  "google/gemini-3.8-flash": "gemini-3-flash-preview",
+  "google/gemini-4-hydrogen": "gemini-3.5-flash-lite",
   "google/gemini-4-carbon": "gemini-3-flash-preview",
+  "google/antigravity": "gemini-3.5-flash-lite",
 };
+
 /** A running build with no sign of life for this long is treated as interrupted and refunded. */
 export const STALE_MS = 45_000;
 
