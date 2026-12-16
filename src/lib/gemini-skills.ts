@@ -36,7 +36,7 @@ export const GEMINI_SKILLS = {
     name: "Game Development",
     instructions: `[SKILL: GAME DEVELOPMENT]
 - Untuk Game 2D: Gunakan HTML5 Canvas 2D murni. Buat game loop stabil 60 FPS menggunakan requestAnimationFrame, state management (menu/play/gameover), physics/bounding-box collision, dan input controller (Keyboard WASD/Panah + Touch buttons di layar HP). DILARANG mengimpor Three.js untuk game 2D.
-- Untuk Game 3D: Wajib sertakan CDN Three.js di <head> index.html: <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>. Buat scene, camera, renderer, ambient/directional lights, dan controls.
+- Untuk Game 3D: Tulis kode di <script type="module"> atau file .js modul, lalu impor: import * as THREE from "three"; (addons: import { OrbitControls } from "three/addons/controls/OrbitControls.js";). JANGAN pakai <script src> three.min.js. Buat scene, camera, renderer, ambient/directional lights, dan controls.
 - Selalu sediakan tombol Restart/Main Lagi dan skor saat Game Over.`,
   },
 
@@ -62,9 +62,10 @@ export const GEMINI_SKILLS = {
     id: "kacaurus-3d",
     name: "Kacaurus 3D Cel-Shaded Storyteller & Chibi Animation",
     instructions: `[SKILL: KACAURUS 3D CEL-SHADED STORYTELLER]
-- Wajib Import Library di <head> index.html (DILARANG LUPA, AGAR TIDAK ERROR 'THREE is not defined'):
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
-  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+- Wajib muat library (AGAR TIDAK ERROR 'THREE is not defined'):
+  * GSAP di <head> index.html: <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  * Three.js sebagai ES module di <script type="module"> atau file .js modul: import * as THREE from "three";
+  * JANGAN pakai <script src> three.min.js (versi lama r128, bentrok dengan modul).
 
 - Gaya Visual & Estetika (Ala @kacaurus / Chibi Toon 3D):
   * Karakter 3D Stylized Blocky / Chibi:
@@ -111,7 +112,7 @@ export const GEMINI_SKILLS = {
     instructions: `[SKILL: DEBUGGING ENGINEER]
 - Bila memodifikasi proyek yang sudah berjalan: PERTAHANKAN semua fitur lama yang sudah bekerja.
 - Hanya perbaiki bagian yang error atau diminta; DILARANG merombak ulang dari nol kecuali diperintahkan.
-- Periksa konsistensi ID elemen HTML, event listener click/touch, dan dependensi import CDN (pastikan THREE dan GSAP sudah dimuat).`,
+- Periksa konsistensi ID elemen HTML, event listener click/touch, dan dependensi (THREE diimpor lewat import * as THREE from "three", GSAP dimuat lewat <script>).`,
   },
 
   fileAnalysis: {
@@ -146,7 +147,7 @@ export const GEMINI_SKILLS = {
     name: "Quality Control",
     instructions: `[SKILL: QUALITY CONTROL]
 - Periksa bahwa semua tag HTML ditutup dengan benar.
-- Pastikan script Three.js dan GSAP SELALU disertakan di index.html jika kode menggunakan THREE atau gsap.
+- Jika kode memakai THREE: wajib import * as THREE from "three"; di modul. Jika memakai gsap: wajib <script src> gsap.min.js di <head>.
 - Jangan gunakan modul Node.js yang tidak ada di browser (seperti fs, path, process.env).`,
   },
 } as const;
@@ -207,7 +208,13 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
   }
 
   // Game Development
-  if (tool.id.startsWith("game-") || p.includes("game") || p.includes("canvas") || p.includes("skor") || p.includes("player")) {
+  if (
+    tool.id.startsWith("game-") ||
+    p.includes("game") ||
+    p.includes("canvas") ||
+    p.includes("skor") ||
+    p.includes("player")
+  ) {
     skills.push(GEMINI_SKILLS.gameDev);
   }
 
@@ -227,18 +234,31 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
   }
 
   // Debugging & File Analysis
-  if (hasFiles || p.includes("error") || p.includes("perbaiki") || p.includes("bug") || p.includes("kenapa") || p.includes("rusak") || p.includes("three")) {
+  if (
+    hasFiles ||
+    p.includes("error") ||
+    p.includes("perbaiki") ||
+    p.includes("bug") ||
+    p.includes("kenapa") ||
+    p.includes("rusak") ||
+    p.includes("three")
+  ) {
     skills.push(GEMINI_SKILLS.debugging);
     skills.push(GEMINI_SKILLS.fileAnalysis);
   }
 
-  return skills;
+  // Each skill once, even when several rules picked it.
+  return skills.filter((skill, i) => skills.findIndex((s) => s.id === skill.id) === i);
 }
 
 /**
  * Menghasilkan system prompt lengkap yang disuntik skill Gemini aktif
  */
-export function buildGeminiSkillPrompt(tool: ToolDef, prompt: string, hasFiles: boolean): { prompt: string; activeNames: string[] } {
+export function buildGeminiSkillPrompt(
+  tool: ToolDef,
+  prompt: string,
+  hasFiles: boolean,
+): { prompt: string; activeNames: string[] } {
   const active = routeGeminiSkills(tool, prompt, hasFiles);
   const skillInstructions = active.map((s) => s.instructions).join("\n\n");
   const activeNames = active.map((s) => s.name);
