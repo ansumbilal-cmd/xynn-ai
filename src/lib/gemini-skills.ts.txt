@@ -1,0 +1,274 @@
+import type { ToolDef } from "./catalog";
+
+export interface ActiveSkill {
+  id: string;
+  name: string;
+  instructions: string;
+}
+
+/**
+ * ADVANCED SKILLS ARCHITECTURE FOR GEMINI AI IN XYNN AI
+ * Termasuk Standar Motion Graphic DMVTKN & Kacaurus 3D Cel-Shaded Storyteller
+ */
+export const GEMINI_SKILLS = {
+  coreIntelligence: {
+    id: "core-intelligence",
+    name: "Core Intelligence",
+    instructions: `[SKILL: CORE INTELLIGENCE]
+- Pahami tujuan utama pengguna secara mendalam sebelum menulis kode.
+- Pecah arsitektur proyek menjadi komponen-komponen terisolasi yang stabil.
+- Baca semua file dan foto referensi dengan teliti jika disediakan.
+- Bila instruksi pengguna sangat tidak lengkap, gunakan blok === ASK === untuk menanyakan 2-4 opsi konkret ketimbang menebak sembarangan.`,
+  },
+
+  webDev: {
+    id: "web-dev",
+    name: "Web Development",
+    instructions: `[SKILL: WEB DEVELOPMENT]
+- Gunakan standar HTML5 semantik modern, CSS3 responsif (Tailwind CSS via CDN atau CSS variables modern), dan JavaScript ES Modules murni.
+- Pastikan tampilan responsif di layar HP (375px) hingga desktop lebar (1920px).
+- Sediakan data mock realistis dalam bahasa Indonesia/Inggris sesuai konteks; dilarang menampilkan skeleton atau loading kosong selamanya.
+- Jalankan di sandboxed iframe: dilarang memanggil localStorage, sessionStorage, alert(), confirm(), atau cookie.`,
+  },
+
+  gameDev: {
+    id: "game-dev",
+    name: "Game Development",
+    instructions: `[SKILL: GAME DEVELOPMENT]
+- Untuk Game 2D: Gunakan HTML5 Canvas 2D murni. Buat game loop stabil 60 FPS menggunakan requestAnimationFrame, state management (menu/play/gameover), physics/bounding-box collision, dan input controller (Keyboard WASD/Panah + Touch buttons di layar HP). DILARANG mengimpor Three.js untuk game 2D.
+- Untuk Game 3D: Tulis kode di <script type="module"> atau file .js modul, lalu impor: import * as THREE from "three"; (addons: import { OrbitControls } from "three/addons/controls/OrbitControls.js";). JANGAN pakai <script src> three.min.js. Buat scene, camera, renderer, ambient/directional lights, dan controls.
+- Selalu sediakan tombol Restart/Main Lagi dan skor saat Game Over.`,
+  },
+
+  motionGraphic: {
+    id: "motion-graphic",
+    name: "Motion Graphic by DMVTKN (Kinetic Typography & Explainer)",
+    instructions: `[SKILL: MOTION GRAPHIC BY DMVTKN]
+- Spesifikasi Format & Rasio:
+  * Format portrait vertikal 9:16 (1080x1920 atau responsif di viewport HP) untuk Reels, TikTok, dan Shorts.
+  * AREA AMAN (Safe Zone): Jaga elemen teks dan visual utama berada minimal 120px dari atas, 300px dari bawah, dan 60px dari sisi kiri-kanan.
+- Wajib Import Library di <head> index.html:
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+- Gaya Visual & Kinetic Typography:
+  * Latar Obsidian / Dark Navy (#0a0b10) dengan 1 warna aksen kontras (kuning elektrik #facc15 atau cyan #06b6d4).
+  * Teks dinamis reveal dengan GSAP timeline (overshoot bounce back.out(1.7)).
+  * Narasi Suara menggunakan window.speechSynthesis bahasa Indonesia ("id-ID").
+- Kontrol UI Wajib:
+  1. Tombol [Putar Ulang / Replay].
+  2. Tombol [Download Video MP4] yang merekam Canvas/MediaStream via MediaRecorder API browser (captureStream 60 FPS).`,
+  },
+
+  kacaurus3D: {
+    id: "kacaurus-3d",
+    name: "Kacaurus 3D Cel-Shaded Storyteller & Chibi Animation",
+    instructions: `[SKILL: KACAURUS 3D CEL-SHADED STORYTELLER]
+- Wajib muat library (AGAR TIDAK ERROR 'THREE is not defined'):
+  * GSAP di <head> index.html: <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+  * Three.js sebagai ES module di <script type="module"> atau file .js modul: import * as THREE from "three";
+  * JANGAN pakai <script src> three.min.js (versi lama r128, bentrok dengan modul).
+
+- Gaya Visual & Estetika (Ala @kacaurus / Chibi Toon 3D):
+  * Karakter 3D Stylized Blocky / Chibi:
+    - Kepala kubus/bulat proporsi chibi besar, rambut mangkok/hijab warna cerah, kacamata bulat tebal jika ada karakter ibu/guru.
+    - Badan sederhana (BoxGeometry/CylinderGeometry), tangan dan kaki yang bisa bergerak jalan, mengangkat tangan saat marah atau kaget.
+    - Wajah ekspresif: Mata hitam besar berkedip (blinking loop), mulut buka-tutup bergantian saat berbicara.
+  * Cel-Shading & Toon Outline:
+    - Gunakan THREE.MeshToonMaterial dengan warna kontras solid.
+    - Berikan efek outline kartun hitam tegas pada karakter dan furnitur (bisa menggunakan back-face outline mesh atau edge lines).
+  * Lingkungan 3D (Interior Rumah/Sekolah Indonesia):
+    - Ruangan lengkap: Lantai keramik berpola, dinding bercat pastel, jam dinding berdetik, kalender gantung, meja makan dengan cangkir, kompor/dapur, dan jendela dengan berkas cahaya.
+
+- Sinematografi & Kamera 3D Multi-Shot:
+  * Jangan gunakan kamera statis! Buat perpindahan kamera dinamis menggunakan GSAP:
+    - Shot 1 (Wide): Menampilkan suasana ruangan dan semua karakter.
+    - Shot 2 (Over-the-shoulder / Medium): Fokus pada karakter yang sedang berbicara.
+    - Shot 3 (Dramatic Close-Up): Zoom cepat ke wajah karakter saat momen lucu, kaget, atau punchline.
+
+- Dialog, Subtitle & Voiceover:
+  * Dynamic Subtitle Khas TikTok/Reels: Tampilkan badge nama pembicara berwarna mencolok seperti [BU EUIS], [MAMAH], atau [DIMAS] diikuti teks dialog tebal putih berbayang hitam tebal.
+  * Teks subtitle berganti sinkron per kalimat adegan.
+  * Suara Narator / Karakter: Gunakan window.speechSynthesis bahasa Indonesia ("id-ID") dengan variasi pitch (pitch 1.3 untuk anak/chibi, pitch 0.9 untuk orang tua).
+
+- Format & Kontrol Layar Wajib:
+  * Rasio vertikal 9:16 (responsif di layar ponsel dengan CSS container aspect-ratio: 9/16).
+  * Tombol [▶ Putar Cerita / Play Story] di sudut atas.
+  * Tombol [🔄 Putar Ulang / Replay].
+  * Tombol [📥 Export Video MP4 (60 FPS)] yang menangkap canvas WebGL Three.js menggunakan MediaRecorder (renderer.domElement.captureStream(60)) dan langsung mengunduh file video .mp4/.webm siap share ke TikTok/Reels.`,
+  },
+
+  uiux: {
+    id: "uiux-design",
+    name: "UI/UX Design",
+    instructions: `[SKILL: UI/UX DESIGN]
+- Hindari estetika template AI generik (jangan gunakan gradien ungu-putih murahan).
+- Terapkan hierarki tipografi yang jelas (display, heading, body, caption).
+- Gunakan micro-interactions pada tombol (hover scale, active press, subtle glow).
+- Pastikan kontras teks memenuhi standar aksesibilitas WCAG.`,
+  },
+
+  debugging: {
+    id: "debugging-engineer",
+    name: "Debugging Engineer",
+    instructions: `[SKILL: DEBUGGING ENGINEER]
+- Bila memodifikasi proyek yang sudah berjalan: PERTAHANKAN semua fitur lama yang sudah bekerja.
+- Hanya perbaiki bagian yang error atau diminta; DILARANG merombak ulang dari nol kecuali diperintahkan.
+- Periksa konsistensi ID elemen HTML, event listener click/touch, dan dependensi (THREE diimpor lewat import * as THREE from "three", GSAP dimuat lewat <script>).`,
+  },
+
+  fileAnalysis: {
+    id: "file-analysis",
+    name: "File Analysis",
+    instructions: `[SKILL: FILE ANALYSIS]
+- Pahami struktur multi-file dan keterkaitan antara index.html, styles.css, script.js, atau modul komponen.
+- Jika ada gambar referensi, terjemahkan elemen visual, warna dominan, dan layout gambar ke dalam kode nyata.`,
+  },
+
+  creativeDirector: {
+    id: "creative-director",
+    name: "Creative Director",
+    instructions: `[SKILL: CREATIVE DIRECTOR]
+- Bertindak sebagai pengarah seni digital: tentukan mood, ritme animasi, rasio visual (16:9 atau 9:16), dan pemilihan tipografi yang berkarakter.
+- Berikan hasil yang memukau dan siap dipamerkan atau dipublikasikan.`,
+  },
+
+  autonomousBuild: {
+    id: "autonomous-build",
+    name: "Autonomous Build",
+    instructions: `[SKILL: AUTONOMOUS BUILD]
+- Setiap kode yang kamu tulis harus UTUH dan LENGKAP di dalam blok file:
+=== FILE: path/namafile.ext ===
+<isi lengkap tanpa tanda potong atau placeholder // ... rest of code>
+=== END FILE ===
+- Pastikan file utama adalah index.html yang menghubungkan semua tag script library CDN di bagian <head> dengan benar.`,
+  },
+
+  qualityControl: {
+    id: "quality-control",
+    name: "Quality Control",
+    instructions: `[SKILL: QUALITY CONTROL]
+- Periksa bahwa semua tag HTML ditutup dengan benar.
+- Jika kode memakai THREE: wajib import * as THREE from "three"; di modul. Jika memakai gsap: wajib <script src> gsap.min.js di <head>.
+- Jangan gunakan modul Node.js yang tidak ada di browser (seperti fs, path, process.env).`,
+  },
+} as const;
+
+/**
+ * SKILL ROUTER: Otomatis memilih dan menggabungkan skill sesuai konteks proyek
+ */
+export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boolean): ActiveSkill[] {
+  const p = prompt.toLowerCase();
+  const skills: ActiveSkill[] = [
+    GEMINI_SKILLS.coreIntelligence,
+    GEMINI_SKILLS.autonomousBuild,
+    GEMINI_SKILLS.qualityControl,
+  ];
+
+  // 3D Cel-Shaded Storyteller & Animation (Kacaurus / Kuachifiles / Dalang Pelo / Kartun 3D)
+  if (
+    p.includes("kacaurus") ||
+    p.includes("kartun") ||
+    p.includes("cartoon") ||
+    p.includes("chibi") ||
+    p.includes("2.5d") ||
+    p.includes("3d animasi") ||
+    p.includes("animasi 3d") ||
+    p.includes("cerita 3d") ||
+    p.includes("cel shaded") ||
+    p.includes("kuachi") ||
+    p.includes("cerita") ||
+    p.includes("story") ||
+    p.includes("dalang") ||
+    p.includes("komik") ||
+    p.includes("sawah") ||
+    p.includes("dongeng")
+  ) {
+    skills.push(GEMINI_SKILLS.kacaurus3D);
+    skills.push(GEMINI_SKILLS.creativeDirector);
+  }
+
+  // Motion Graphic & Kinetic Typography (Standar DMVTKN)
+  if (
+    tool.id === "motion-designer" ||
+    tool.id === "design-studio" ||
+    p.includes("motion") ||
+    p.includes("kinetic") ||
+    p.includes("typography") ||
+    p.includes("video") ||
+    p.includes("reels") ||
+    p.includes("tiktok") ||
+    p.includes("shorts") ||
+    p.includes("explainer") ||
+    p.includes("dmvtkn") ||
+    p.includes("animasi") ||
+    p.includes("iklan") ||
+    p.includes("promo")
+  ) {
+    skills.push(GEMINI_SKILLS.motionGraphic);
+    skills.push(GEMINI_SKILLS.creativeDirector);
+  }
+
+  // Game Development
+  if (
+    tool.id.startsWith("game-") ||
+    p.includes("game") ||
+    p.includes("canvas") ||
+    p.includes("skor") ||
+    p.includes("player")
+  ) {
+    skills.push(GEMINI_SKILLS.gameDev);
+  }
+
+  // Web Development & UI/UX
+  if (
+    tool.id === "website-builder" ||
+    tool.id === "landing-page" ||
+    tool.id === "uiux" ||
+    p.includes("web") ||
+    p.includes("landing") ||
+    p.includes("dashboard") ||
+    p.includes("toko") ||
+    p.includes("kafe")
+  ) {
+    skills.push(GEMINI_SKILLS.webDev);
+    skills.push(GEMINI_SKILLS.uiux);
+  }
+
+  // Debugging & File Analysis
+  if (
+    hasFiles ||
+    p.includes("error") ||
+    p.includes("perbaiki") ||
+    p.includes("bug") ||
+    p.includes("kenapa") ||
+    p.includes("rusak") ||
+    p.includes("three")
+  ) {
+    skills.push(GEMINI_SKILLS.debugging);
+    skills.push(GEMINI_SKILLS.fileAnalysis);
+  }
+
+  // Each skill once, even when several rules picked it.
+  return skills.filter((skill, i) => skills.findIndex((s) => s.id === skill.id) === i);
+}
+
+/**
+ * Menghasilkan system prompt lengkap yang disuntik skill Gemini aktif
+ */
+export function buildGeminiSkillPrompt(
+  tool: ToolDef,
+  prompt: string,
+  hasFiles: boolean,
+): { prompt: string; activeNames: string[] } {
+  const active = routeGeminiSkills(tool, prompt, hasFiles);
+  const skillInstructions = active.map((s) => s.instructions).join("\n\n");
+  const activeNames = active.map((s) => s.name);
+
+  const promptText = `
+=== GEMINI ADVANCED SKILLS ARCHITECTURE ACTIVE ===
+Active Skills: ${activeNames.join(" + ")}
+
+${skillInstructions}
+==================================================`;
+
+  return { prompt: promptText, activeNames };
+}
