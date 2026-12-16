@@ -19,21 +19,18 @@ const GEMINI_SLUGS = [
   "google/gemini-3.1-flash-lite",
   "google/gemini-3.5-flash",
   "google/gemini-3.6-flash",
-  "google/gemini-3.8-flash",
-  "google/gemini-4-hydrogen",
   "google/gemini-4-carbon",
-  "google/antigravity",
+  "google/gemini-4-hydrogen",
 ] as const;
 type GeminiSlug = (typeof GEMINI_SLUGS)[number];
 
+/** The model name the owner's own Google key serves for each plan slug, so Gemini runs without platform quota. */
 const DIRECT_MODEL: Partial<Record<GeminiSlug, string>> = {
   "google/gemini-3.1-flash-lite": "gemini-3.1-flash-lite",
   "google/gemini-3.5-flash": "gemini-3.5-flash-lite",
   "google/gemini-3.6-flash": "gemini-3.6-flash",
-  "google/gemini-3.8-flash": "gemini-3-flash-preview",
+  "google/gemini-4-carbon": "gemini-3.6-flash",
   "google/gemini-4-hydrogen": "gemini-3.5-flash-lite",
-  "google/gemini-4-carbon": "gemini-3-flash-preview",
-  "google/antigravity": "gemini-3.5-flash-lite",
 };
 
 /** A running build with no sign of life for this long is treated as interrupted and refunded. */
@@ -116,6 +113,39 @@ export function detectIssues(files: BuildFile[], kind: ToolDef["kind"]): string[
   if (kind === "web" && !paths.has("index.html")) issues.push("Halaman utama tidak ada, jadi preview tidak bisa dijalankan.");
   return issues;
 }
+    if (f.path.endsWith(".html")) {
+      for (const tag of ["script", "style"]) {
+        const open = (f.content.match(new RegExp(`<${tag}\\b`, "gi")) ?? []).length;
+        const close = (f.content.match(new RegExp(`</${tag}>`, "gi")) ?? []).length;
+        if (open !== close) issues.push(`${f.path}: tag <${tag}> tidak tertutup.`);
+      }
+
+      // Deteksi otomatis jika kode menggunakan Three.js tetapi script CDN belum dipasang di index.html
+      const allContent = files.map((item) => item.content).join("\n");
+      if (allContent.includes("THREE.") || allContent.includes("THREE ")) {
+        if (!f.content.includes("three.min.js") && !f.content.includes("three.js") && !f.content.includes("esm.sh/three")) {
+          issues.push(
+            `${f.path} belum menyertakan script Three.js di <head>. Wajib tambahkan <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script> agar tidak error 'THREE is not defined'.`,
+          );
+        }
+      }
+
+      // Deteksi otomatis jika kode menggunakan GSAP tetapi script CDN belum dipasang di index.html
+      if (allContent.includes("gsap.") || allContent.includes("gsap ")) {
+        if (!f.content.includes("gsap.min.js") && !f.content.includes("gsap.js") && !f.content.includes("esm.sh/gsap")) {
+          issues.push(
+            `${f.path} belum menyertakan script GSAP di <head>. Wajib tambahkan <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>.`,
+          );
+        }
+      }
+
+      for (const m of f.content.matchAll(/(?:src|href)=["']([^"'#]+)["']/gi)) {
+        const ref = m[1] ?? "";
+        if (/^(https?:|\/\/|data:|mailto:|tel:|javascript:)/i.test(ref) || ref === "" || ref.startsWith("/")) continue;
+        if (/\.(css|js)$/i.test(ref) && !paths.has(resolve(f.path, ref))) issues.push(`${f.path} merujuk ${ref}, tetapi file itu tidak ada.`);
+      }
+            }
+
 
 export function fileChanges(before: BuildFile[], produced: BuildFile[]): (FileChange & { before: string })[] {
   const old = new Map(before.map((f) => [f.path, f.content]));
