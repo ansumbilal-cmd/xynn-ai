@@ -8,7 +8,7 @@ export interface ActiveSkill {
 
 /**
  * ADVANCED SKILLS ARCHITECTURE FOR GEMINI AI IN XYNN AI
- * Termasuk Standar Motion Graphic DMVTKN & 2.5D Cartoon Storyteller
+ * Termasuk Standar Motion Graphic DMVTKN & Kacaurus 3D Cel-Shaded Storyteller
  */
 export const GEMINI_SKILLS = {
   coreIntelligence: {
@@ -36,7 +36,7 @@ export const GEMINI_SKILLS = {
     name: "Game Development",
     instructions: `[SKILL: GAME DEVELOPMENT]
 - Untuk Game 2D: Gunakan HTML5 Canvas 2D murni. Buat game loop stabil 60 FPS menggunakan requestAnimationFrame, state management (menu/play/gameover), physics/bounding-box collision, dan input controller (Keyboard WASD/Panah + Touch buttons di layar HP). DILARANG mengimpor Three.js untuk game 2D.
-- Untuk Game 3D: Gunakan Three.js via CDN ESM (https://esm.sh/three). Buat scene, camera, renderer, ambient/directional lights, dan orbit/first-person controls.
+- Untuk Game 3D: Wajib sertakan CDN Three.js di <head> index.html: <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>. Buat scene, camera, renderer, ambient/directional lights, dan controls.
 - Selalu sediakan tombol Restart/Main Lagi dan skor saat Game Over.`,
   },
 
@@ -45,48 +45,54 @@ export const GEMINI_SKILLS = {
     name: "Motion Graphic by DMVTKN (Kinetic Typography & Explainer)",
     instructions: `[SKILL: MOTION GRAPHIC BY DMVTKN]
 - Spesifikasi Format & Rasio:
-  * Selalu format portrait vertikal 9:16 (1080x1920 atau responsif di viewport HP) untuk Reels, TikTok, dan Shorts.
-  * AREA AMAN (Safe Zone): Jaga elemen teks dan visual utama berada minimal 120px dari atas, 300px dari bawah (area tombol & caption TikTok/Reels), dan 60px dari sisi kiri-kanan.
-- Gaya Visual (Editorial Modern):
-  * Latar bersih & kontras: Obsidian / Dark Navy (#0a0b10) atau Clean Minimalis.
-  * Tipografi berani & tegas: Huruf besar tebal dengan tingkatan hierarki yang kuat.
-  * 1 warna aksen terang kontras (kuning elektrik #facc15, neon cyan #06b6d4, atau emerald #10b981).
-  * Layering dinamis: Bentuk geometris, kartu glassmorphism (backdrop-filter: blur), kedalaman bayangan (drop-shadow), dan garis aksen. Hindari kesan slideshow statis!
-- Kinetic Typography:
-  * Teks ikut bercerita: Pecah narasi menjadi frasa pendek (3-5 kata), jangan tampilkan satu paragraf sekaligus.
-  * Animasi teks: Reveal lewat mask, scale-in dengan sedikit pantulan (overshoot bounce back.out(1.7)), teks keluar dari balik objek.
-  * Ukur / batasi lebar teks dengan CSS clamp() agar kata tidak terpotong di tepi layar.
-- Timeline & Easing:
-  * Impor GSAP via CDN ESM (https://esm.sh/gsap).
-  * Susun adegan terstruktur dengan gsap.timeline(): Hook di 3 detik pertama, 2-3 poin inti, penutup yang membekas (durasi total maksimal 60 detik).
-  * Easing alami: power3.out, power4.inOut, back.out(1.7).
-- Sinkronisasi Audio & Voiceover:
-  * Narasi Suara: Gunakan window.speechSynthesis (Web Speech API) bahasa Indonesia ("id-ID") untuk membacakan narasi per adegan.
-  * Musik Latar (Web Audio API): Sintesis pad akor ambient lembut dengan auto-ducking (volume musik mengecil saat suara narator aktif).
+  * Format portrait vertikal 9:16 (1080x1920 atau responsif di viewport HP) untuk Reels, TikTok, dan Shorts.
+  * AREA AMAN (Safe Zone): Jaga elemen teks dan visual utama berada minimal 120px dari atas, 300px dari bawah, dan 60px dari sisi kiri-kanan.
+- Wajib Import Library di <head> index.html:
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+- Gaya Visual & Kinetic Typography:
+  * Latar Obsidian / Dark Navy (#0a0b10) dengan 1 warna aksen kontras (kuning elektrik #facc15 atau cyan #06b6d4).
+  * Teks dinamis reveal dengan GSAP timeline (overshoot bounce back.out(1.7)).
+  * Narasi Suara menggunakan window.speechSynthesis bahasa Indonesia ("id-ID").
 - Kontrol UI Wajib:
-  1. Tombol [Putar Ulang / Replay] di pojok kanan atas.
-  2. Tombol [Download Video MP4] yang menangkap Canvas/MediaStream menggunakan MediaRecorder API browser (captureStream 30 FPS) untuk langsung mengunduh video MP4/WebM bersih tanpa watermark siap upload.`,
+  1. Tombol [Putar Ulang / Replay].
+  2. Tombol [Download Video MP4] yang merekam Canvas/MediaStream via MediaRecorder API browser (captureStream 60 FPS).`,
   },
 
-  cartoon25D: {
-    id: "cartoon-25d",
-    name: "2.5D Cartoon & Chibi Storyteller",
-    instructions: `[SKILL: 2.5D CARTOON & CHIBI STORYTELLER]
-- Gaya Visual: 2.5D Cel-Shaded Chibi Storytelling (estetika kartun ala Kuachifiles / Dalang Pelo di dalam ruang 3D berperspektif).
-- Engine 3D & Cel-Shading:
-  * Impor Three.js via CDN ESM (https://esm.sh/three) dan GSAP (https://esm.sh/gsap).
-  * Latar 3D: Buat ruangan 3D (kamar, lantai kotak, pintu kayu berengsel buka/tutup, dinding berbayang lembut) menggunakan MeshToonMaterial atau MeshStandardMaterial dengan outline hitam tebal.
-  * Karakter 2.5D Chibi: Kepala bulat chibi, rambut mangkok, mata ekspresif dan mulut yang bisa berganti status (senyum, bicara/buka-tutup, kaget, pucat berkantung mata). Karakter dapat berupa mesh 3D toon-shaded atau 2D billboard sprite di dalam ruang 3D.
-- Sinematografi & Kamera 3D:
-  * Kamera perspektif yang bergerak dinamis menggunakan GSAP timeline (dolly zoom mendekat, sudut dramatis saat adegan menegangkan/lucu).
-  * Format rasio layar vertikal 9:16 (576x1024 atau responsif di layar ponsel).
-- Storyboard & Alur Cerita:
-  * Bagi cerita menjadi adegan-adegan terstruktur (Scene 1 -> Scene 2 -> Scene 3 dst).
-  * Dynamic Subtitle Overlay: Teks dialog tebal putih dengan outline hitam khas TikTok muncul per kata atau per kalimat di tengah layar, sinkron dengan pergantian adegan.
-  * Narasi Suara: Gunakan window.speechSynthesis (Web Speech API) bahasa Indonesia ("id-ID") untuk membacakan dialog/narasi cerita per adegan saat tombol Play ditekan.
-- Kontrol UI Wajib:
-  1. Tombol [Putar Cerita / Play Story] di sudut atas.
-  2. Tombol [Download Video / Export MP4] yang menangkap canvas WebGL Three.js menggunakan MediaRecorder API browser (captureStream 60 FPS) agar pengguna bisa langsung mendownload file video siap unggah ke TikTok/Reels/Shorts.`,
+  kacaurus3D: {
+    id: "kacaurus-3d",
+    name: "Kacaurus 3D Cel-Shaded Storyteller & Chibi Animation",
+    instructions: `[SKILL: KACAURUS 3D CEL-SHADED STORYTELLER]
+- Wajib Import Library di <head> index.html (DILARANG LUPA, AGAR TIDAK ERROR 'THREE is not defined'):
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script>
+
+- Gaya Visual & Estetika (Ala @kacaurus / Chibi Toon 3D):
+  * Karakter 3D Stylized Blocky / Chibi:
+    - Kepala kubus/bulat proporsi chibi besar, rambut mangkok/hijab warna cerah, kacamata bulat tebal jika ada karakter ibu/guru.
+    - Badan sederhana (BoxGeometry/CylinderGeometry), tangan dan kaki yang bisa bergerak jalan, mengangkat tangan saat marah atau kaget.
+    - Wajah ekspresif: Mata hitam besar berkedip (blinking loop), mulut buka-tutup bergantian saat berbicara.
+  * Cel-Shading & Toon Outline:
+    - Gunakan THREE.MeshToonMaterial dengan warna kontras solid.
+    - Berikan efek outline kartun hitam tegas pada karakter dan furnitur (bisa menggunakan back-face outline mesh atau edge lines).
+  * Lingkungan 3D (Interior Rumah/Sekolah Indonesia):
+    - Ruangan lengkap: Lantai keramik berpola, dinding bercat pastel, jam dinding berdetik, kalender gantung, meja makan dengan cangkir, kompor/dapur, dan jendela dengan berkas cahaya.
+
+- Sinematografi & Kamera 3D Multi-Shot:
+  * Jangan gunakan kamera statis! Buat perpindahan kamera dinamis menggunakan GSAP:
+    - Shot 1 (Wide): Menampilkan suasana ruangan dan semua karakter.
+    - Shot 2 (Over-the-shoulder / Medium): Fokus pada karakter yang sedang berbicara.
+    - Shot 3 (Dramatic Close-Up): Zoom cepat ke wajah karakter saat momen lucu, kaget, atau punchline.
+
+- Dialog, Subtitle & Voiceover:
+  * Dynamic Subtitle Khas TikTok/Reels: Tampilkan badge nama pembicara berwarna mencolok seperti [BU EUIS], [MAMAH], atau [DIMAS] diikuti teks dialog tebal putih berbayang hitam tebal.
+  * Teks subtitle berganti sinkron per kalimat adegan.
+  * Suara Narator / Karakter: Gunakan window.speechSynthesis bahasa Indonesia ("id-ID") dengan variasi pitch (pitch 1.3 untuk anak/chibi, pitch 0.9 untuk orang tua).
+
+- Format & Kontrol Layar Wajib:
+  * Rasio vertikal 9:16 (responsif di layar ponsel dengan CSS container aspect-ratio: 9/16).
+  * Tombol [▶ Putar Cerita / Play Story] di sudut atas.
+  * Tombol [🔄 Putar Ulang / Replay].
+  * Tombol [📥 Export Video MP4 (60 FPS)] yang menangkap canvas WebGL Three.js menggunakan MediaRecorder (renderer.domElement.captureStream(60)) dan langsung mengunduh file video .mp4/.webm siap share ke TikTok/Reels.`,
   },
 
   uiux: {
@@ -105,7 +111,7 @@ export const GEMINI_SKILLS = {
     instructions: `[SKILL: DEBUGGING ENGINEER]
 - Bila memodifikasi proyek yang sudah berjalan: PERTAHANKAN semua fitur lama yang sudah bekerja.
 - Hanya perbaiki bagian yang error atau diminta; DILARANG merombak ulang dari nol kecuali diperintahkan.
-- Periksa konsistensi ID elemen HTML, event listener click/touch, dan dependensi import CDN.`,
+- Periksa konsistensi ID elemen HTML, event listener click/touch, dan dependensi import CDN (pastikan THREE dan GSAP sudah dimuat).`,
   },
 
   fileAnalysis: {
@@ -132,7 +138,7 @@ export const GEMINI_SKILLS = {
 === FILE: path/namafile.ext ===
 <isi lengkap tanpa tanda potong atau placeholder // ... rest of code>
 === END FILE ===
-- Pastikan file utama adalah index.html yang menghubungkan semua aset dengan benar.`,
+- Pastikan file utama adalah index.html yang menghubungkan semua tag script library CDN di bagian <head> dengan benar.`,
   },
 
   qualityControl: {
@@ -140,7 +146,7 @@ export const GEMINI_SKILLS = {
     name: "Quality Control",
     instructions: `[SKILL: QUALITY CONTROL]
 - Periksa bahwa semua tag HTML ditutup dengan benar.
-- Pastikan tidak ada variabel JavaScript yang undefined atau memicu runtime error di konsol browser.
+- Pastikan script Three.js dan GSAP SELALU disertakan di index.html jika kode menggunakan THREE atau gsap.
 - Jangan gunakan modul Node.js yang tidak ada di browser (seperti fs, path, process.env).`,
   },
 } as const;
@@ -156,20 +162,26 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
     GEMINI_SKILLS.qualityControl,
   ];
 
-  // 2.5D Cartoon & Chibi Storyteller (Kuachifiles / Dalang Pelo / Cerita Kartun)
+  // 3D Cel-Shaded Storyteller & Animation (Kacaurus / Kuachifiles / Dalang Pelo / Kartun 3D)
   if (
+    p.includes("kacaurus") ||
     p.includes("kartun") ||
     p.includes("cartoon") ||
     p.includes("chibi") ||
     p.includes("2.5d") ||
+    p.includes("3d animasi") ||
+    p.includes("animasi 3d") ||
+    p.includes("cerita 3d") ||
+    p.includes("cel shaded") ||
     p.includes("kuachi") ||
     p.includes("cerita") ||
     p.includes("story") ||
     p.includes("dalang") ||
     p.includes("komik") ||
+    p.includes("sawah") ||
     p.includes("dongeng")
   ) {
-    skills.push(GEMINI_SKILLS.cartoon25D);
+    skills.push(GEMINI_SKILLS.kacaurus3D);
     skills.push(GEMINI_SKILLS.creativeDirector);
   }
 
@@ -179,7 +191,6 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
     tool.id === "design-studio" ||
     p.includes("motion") ||
     p.includes("kinetic") ||
-    p.includes("gsap") ||
     p.includes("typography") ||
     p.includes("video") ||
     p.includes("reels") ||
@@ -216,7 +227,7 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
   }
 
   // Debugging & File Analysis
-  if (hasFiles || p.includes("error") || p.includes("perbaiki") || p.includes("bug") || p.includes("kenapa") || p.includes("rusak")) {
+  if (hasFiles || p.includes("error") || p.includes("perbaiki") || p.includes("bug") || p.includes("kenapa") || p.includes("rusak") || p.includes("three")) {
     skills.push(GEMINI_SKILLS.debugging);
     skills.push(GEMINI_SKILLS.fileAnalysis);
   }
@@ -240,5 +251,4 @@ ${skillInstructions}
 ==================================================`;
 
   return { prompt: promptText, activeNames };
-    }
-  
+}
