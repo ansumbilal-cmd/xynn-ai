@@ -8,7 +8,7 @@ export interface ActiveSkill {
 
 /**
  * ADVANCED SKILLS ARCHITECTURE FOR GEMINI AI IN XYNN AI
- * Termasuk Standar Motion Graphic DMVTKN & Kacaurus 3D Cel-Shaded Storyteller
+ * Termasuk Standar Motion Graphic DMVTKN, Kacaurus 3D Cel-Shaded Storyteller & Roblox Story 3D
  */
 export const GEMINI_SKILLS = {
   coreIntelligence: {
@@ -94,6 +94,56 @@ export const GEMINI_SKILLS = {
   * Tombol [▶ Putar Cerita / Play Story] di sudut atas.
   * Tombol [🔄 Putar Ulang / Replay].
   * Tombol [📥 Export Video MP4 (60 FPS)] yang menangkap canvas WebGL Three.js menggunakan MediaRecorder (renderer.domElement.captureStream(60)) dan langsung mengunduh file video .mp4/.webm siap share ke TikTok/Reels.`,
+  },
+
+  robloxStory: {
+    id: "roblox-story",
+    name: "Roblox Story 3D (Blocky Avatar Storyteller)",
+    instructions: `[SKILL: ROBLOX STORY 3D]
+Tujuan: video cerita pendek gaya "Roblox story" TikTok/Shorts (30-60 detik, vertikal 9:16) yang dianimasikan di browser dengan Three.js.
+
+- Library:
+  * Three.js sebagai ES module: import * as THREE from "three"; JANGAN pakai <script src> three.min.js.
+  * GSAP boleh dimuat lewat <script src="https://cdnjs.cloudflare.com/ajax/libs/gsap/3.12.5/gsap.min.js"></script> di <head>.
+
+- Cerita (tulis dulu sebagai array adegan di kode: {detik, kamera, aksi, pembicara, dialog}):
+  * Hook di 3 detik pertama: aturan aneh atau kejadian mengejutkan (contoh: "di kota ini dilarang ngomong huruf S").
+  * Alur: hook -> masalah -> usaha lucu / salah paham -> twist -> punchline atau cliffhanger "part 2?".
+  * Bahasa Indonesia santai, kalimat pendek, lucu dan aman untuk anak (tanpa darah, kata kasar, konten dewasa).
+  * Karakter dan cerita ORIGINAL; jangan meniru kreator lain. Jangan tampilkan logo atau nama merek Roblox di layar.
+
+- Karakter avatar blocky (gaya R6):
+  * Kepala kotak sedikit membulat, badan kotak, 2 lengan dan 2 kaki kotak terpisah; tiap anggota tubuh punya pivot di sendi agar bisa diayun.
+  * Wajah digambar di CanvasTexture: mata hitam sederhana, alis, mulut (senyum, kaget "O", marah, sedih). Ganti tekstur wajah sesuai emosi; mulut buka-tutup saat bicara; kedip berkala.
+  * Aksesori dari geometri sederhana: rambut blok, topi, kumis, kacamata, seragam (polisi, guru, penjual es krim). Baju berpola lewat CanvasTexture.
+  * Material MeshStandardMaterial (roughness 0.5-0.7) agar terlihat seperti plastik mainan; tanpa outline kartun.
+  * Simpan deskripsi tiap karakter di satu objek config agar tampil konsisten di semua adegan.
+
+- Animasi:
+  * Jalan (lengan dan kaki berayun berlawanan), idle (badan naik-turun pelan), lompat, lari dikejar, menunjuk, melambai, tepuk jidat, kaget (lompat kecil + tangan ke atas), menoleh.
+  * Gerakan sedikit kaku dan cepat khas game, bukan halus seperti film.
+
+- Lingkungan kota blocky:
+  * Langit biru cerah, jalan aspal dengan marka, trotoar, gedung bata (tekstur kanvas), toko dengan kanopi bergaris, rambu lalu lintas, lampu jalan, pohon kotak, mobil/truk kotak (contoh: truk es krim).
+  * Pencahayaan siang: HemisphereLight + DirectionalLight dengan bayangan lembut.
+  * Boleh lokasi lain (sekolah, rumah) dengan gaya blok yang sama.
+
+- Kamera (jangan statis), ganti tiap 2-4 detik dengan GSAP:
+  * Wide establishing, third-person di belakang karakter (seperti kamera game), over-the-shoulder saat dialog, close-up cepat ke wajah saat punchline, sedikit goyangan kamera saat kaget.
+
+- Teks di layar (WAJIB digambar di canvas yang sama agar ikut ter-export):
+  * Teks besar di tengah-bawah: 1-2 kata per potong mengikuti ucapan (gaya karaoke), huruf putih tebal sangat besar dengan outline hitam tebal; kata punchline warna kuning.
+  * Kotak caption kecil abu-abu transparan bersudut bulat di kiri-bawah berisi kalimat narasi adegan.
+  * Hormati area aman: jauhi 120px atas dan 300px bawah.
+  * Komposisikan render Three.js + teks ke satu canvas output 1080x1920 (atau responsif 9:16).
+
+- Suara:
+  * Dialog pakai window.speechSynthesis bahasa "id-ID" dengan pitch berbeda tiap karakter (anak 1.3, dewasa 1.0, bapak-bapak 0.8).
+  * SFX lewat Web Audio API: pop saat kata muncul, "boom" saat punchline, langkah kaki ringan.
+
+- Kontrol layar wajib:
+  * Tombol [Putar Cerita], [Putar Ulang], dan [Export Video] yang merekam canvas output dengan MediaRecorder (captureStream(60)) lalu mengunduh .webm/.mp4.
+  * Sertakan SFX Web Audio ke stream rekaman; beri catatan kecil bahwa suara speechSynthesis mungkin tidak ikut terekam.`,
   },
 
   uiux: {
@@ -189,9 +239,23 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
     GEMINI_SKILLS.qualityControl,
   ];
 
+  // Roblox Story 3D: blocky avatars; takes over from the Kacaurus and DMVTKN looks so styles don't mix.
+  const roblox =
+    p.includes("roblox") ||
+    p.includes("blox") ||
+    p.includes("brookhaven") ||
+    p.includes("obby") ||
+    p.includes("avatar kotak") ||
+    p.includes("karakter kotak");
+  if (roblox) {
+    skills.push(GEMINI_SKILLS.robloxStory);
+    skills.push(GEMINI_SKILLS.creativeDirector);
+  }
+
   // 3D Cel-Shaded Storyteller & Animation (Kacaurus / Kuachifiles / Dalang Pelo / Kartun 3D)
   if (
-    p.includes("kacaurus") ||
+    !roblox &&
+    (p.includes("kacaurus") ||
     p.includes("kartun") ||
     p.includes("cartoon") ||
     p.includes("chibi") ||
@@ -206,7 +270,7 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
     p.includes("dalang") ||
     p.includes("komik") ||
     p.includes("sawah") ||
-    p.includes("dongeng")
+    p.includes("dongeng"))
   ) {
     skills.push(GEMINI_SKILLS.kacaurus3D);
     skills.push(GEMINI_SKILLS.creativeDirector);
@@ -214,7 +278,8 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
 
   // Motion Graphic & Kinetic Typography (Standar DMVTKN)
   if (
-    tool.id === "motion-designer" ||
+    !roblox &&
+    (tool.id === "motion-designer" ||
     tool.id === "design-studio" ||
     p.includes("motion") ||
     p.includes("kinetic") ||
@@ -227,7 +292,7 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
     p.includes("dmvtkn") ||
     p.includes("animasi") ||
     p.includes("iklan") ||
-    p.includes("promo")
+    p.includes("promo"))
   ) {
     skills.push(GEMINI_SKILLS.motionGraphic);
     skills.push(GEMINI_SKILLS.creativeDirector);
