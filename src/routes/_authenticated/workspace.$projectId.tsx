@@ -24,7 +24,8 @@ import { MODEL_STATE_KEY, useAccess, useCredits, useModelState } from "@/compone
 import { activeLabel, parseModelCommand, previewGemini, versionCost } from "@/lib/gemini-versions";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  BUILD_MODES,
+  getModel,
+  getMode,
   TOOLS,
   type BuildEvent,
   type FileChange,
@@ -166,10 +167,10 @@ function Workspace() {
 
   const p = project.data;
   const tool = TOOLS.find((t) => t.id === p?.tool_id) ?? TOOLS[0]!;
-  const mode = BUILD_MODES.find((m) => m.id === p?.build_mode) ?? BUILD_MODES[0]!;
-  const model = p?.model ?? "gemini";
-  const modelLabel = model === "gemini" ? activeLabel(modelState.data) : (p?.model ?? "Model");
-  const gemini = model === "gemini" ? previewGemini(modelState.data, mode.id) : null;
+  const model = getModel(p?.model ?? "gemini") ?? getModel("gemini")!;
+  const mode = getMode(model.id, p?.build_mode ?? "standard") ?? model.modes[0]!;
+  const modelLabel = model.id === "gemini" ? activeLabel(modelState.data) : model.name;
+  const gemini = model.id === "gemini" ? previewGemini(modelState.data, mode.id) : null;
   const geminiVersion = gemini ? gemini.version.name : undefined;
 
   const run = useRun(projectId);
