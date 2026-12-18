@@ -41,6 +41,81 @@ const REPORTER = `<script>(function(){function s(m){try{parent.postMessage({sour
 addEventListener("error",function(e){var t=e.target;if(t&&t!==window&&(t.src||t.href))s("Gagal memuat "+(t.src||t.href).slice(0,120));else s((e.message||"Script error")+(e.lineno?" (baris "+e.lineno+")":""))},true);
 addEventListener("unhandledrejection",function(e){s(e.reason&&e.reason.message||e.reason)});})();</script>`;
 
+// Universal MP4 / WebM canvas animation recorder bridge (60 FPS)
+const RECORDER = `<script>(function(){
+  window.addEventListener("message", function(e){
+    if (!e.data || e.data.type !== "xynn-start-recording") return;
+    var duration = (e.data.duration || 10) * 1000;
+    var fps = e.data.fps || 60;
+    var canvas = document.querySelector("canvas");
+    if (!canvas) {
+      parent.postMessage({ source: "xynn-preview", type: "record-error", message: "Tidak ada canvas animasi yang ditemukan untuk direkam." }, "*");
+      return;
+    }
+    try {
+      if (typeof window.restartAnimation === "function") {
+        try { window.restartAnimation(); } catch(err){}
+      }
+      var stream = canvas.captureStream ? canvas.captureStream(fps) : null;
+      if (!stream) {
+        parent.postMessage({ source: "xynn-preview", type: "record-error", message: "Browser tidak mendukung captureStream pada canvas." }, "*");
+        return;
+      }
+      var mimeType = "";
+      var types = [
+        'video/mp4;codecs="avc1.42E01E,mp4a.40.2"',
+        'video/mp4',
+        'video/webm;codecs=vp9',
+        'video/webm;codecs=vp8',
+        'video/webm'
+      ];
+      for (var i = 0; i < types.length; i++) {
+        if (typeof MediaRecorder !== "undefined" && MediaRecorder.isTypeSupported(types[i])) {
+          mimeType = types[i];
+          break;
+        }
+      }
+      var recorder = new MediaRecorder(stream, mimeType ? { mimeType: mimeType, videoBitsPerSecond: 8000000 } : undefined);
+      var chunks = [];
+      recorder.ondataavailable = function(ev) {
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      recorder.onstop = function() {
+        var blob = new Blob(chunks, { type: mimeType || "video/mp4" });
+        var reader = new FileReader();
+        reader.onloadend = function() {
+          parent.postMessage({
+            source: "xynn-preview",
+            type: "record-done",
+            dataUrl: reader.result,
+            mimeType: mimeType || "video/mp4"
+          }, "*");
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start(100);
+      parent.postMessage({ source: "xynn-preview", type: "record-started", duration: duration / 1000 }, "*");
+
+      var start = Date.now();
+      var ticker = setInterval(function() {
+        var elapsed = (Date.now() - start) / 1000;
+        var pct = Math.min(99, Math.round((elapsed / (duration / 1000)) * 100));
+        parent.postMessage({ source: "xynn-preview", type: "record-progress", percent: pct, elapsed: Math.round(elapsed) }, "*");
+      }, 300);
+
+      setTimeout(function() {
+        clearInterval(ticker);
+        if (recorder.state === "recording") {
+          recorder.stop();
+        }
+      }, duration);
+    } catch(err) {
+      parent.postMessage({ source: "xynn-preview", type: "record-error", message: err && err.message ? err.message : String(err) }, "*");
+    }
+  });
+})();</script>`;
+
 /** Turn the project files into one HTML document that runs inside a sandboxed iframe. */
 export function buildPreviewDoc(files: FileLike[], options: { report?: boolean } = {}): string | null {
   const index = files.find((f) => clean(f.path) === "index.html") ?? files.find((f) => f.path.endsWith(".html"));
@@ -83,7 +158,7 @@ export function buildPreviewDoc(files: FileLike[], options: { report?: boolean }
     return `<script${rest}>\n${code.replace(/<\/script/gi, "<\\/script")}\n</script>`;
   });
 
-  const head = `${options.report ? REPORTER : ""}<script type="importmap">${JSON.stringify({ imports }).replace(/</g, "\\u003c")}</script>`;
+  const head = `${options.report ? REPORTER : ""}${RECORDER}<script type="importmap">${JSON.stringify({ imports }).replace(/</g, "\\u003c")}</script>`;
   if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (tag) => `${tag}${head}`);
   if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${head}</head>`);
   return `${head}${html}`;
