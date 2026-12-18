@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   FilePlus,
   FileText,
+  Film,
   Loader2,
   RotateCw,
   Save,
@@ -23,9 +24,8 @@ import { MODEL_STATE_KEY, useAccess, useCredits, useModelState } from "@/compone
 import { activeLabel, parseModelCommand, previewGemini, versionCost } from "@/lib/gemini-versions";
 import { supabase } from "@/integrations/supabase/client";
 import {
-  getMode,
-  getModel,
-  getTool,
+  BUILD_MODES,
+  TOOLS,
   type BuildEvent,
   type FileChange,
   type RunKind,
@@ -38,48 +38,52 @@ import { cn } from "@/lib/utils";
 import { runModelCommand, settleBuilds } from "@/lib/workspace.functions";
 
 export const Route = createFileRoute("/_authenticated/workspace/$projectId")({
-  head: () => ({ meta: [{ title: "Workspace — XYNN AI" }] }),
   component: Workspace,
 });
-
-type Tab = "chat" | "preview" | "changes" | "code";
-const TABS: { id: Tab; label: string }[] = [
-  { id: "chat", label: "Chat" },
-  { id: "preview", label: "Preview" },
-  { id: "changes", label: "Changes" },
-  { id: "code", label: "Kode" },
-];
-/** A run whose server stopped reporting for this long is treated as interrupted. */
-const SILENT_MS = 50_000;
-const KIND_WORD: Record<string, string> = {
-  build: "Membangun",
-  chat: "Menjawab",
-  plan: "Menyusun rencana",
-};
 
 function Workspace() {
   const { projectId } = Route.useParams();
   const queryClient = useQueryClient();
-  const credits = useCredits();
-  const access = useAccess();
-  const run = useRun(projectId);
-  const failedRun = useFailedRun(projectId);
+  const [tab, setTab] = useState<"chat" | "preview" | "changes" | "code">("chat");
+  const [prompt, setPrompt] = useState("");
+  const [kind, setKind] = useState<RunKind>("build");
+  const [attachments, setAttachments] = useState<Attachment[]>([]);
+  const [previewKey, setPreviewKey] = useState(0);
+  const [active, setActive] = useState<string | null>(null);
+  const [draft, setDraft] = useState("");
+  const [usageOpen, setUsageOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+
+  // Video recording state for MP4 export
+  const [recording, setRecording] = useState(false);
+  const [recordProgress, setRecordProgress] = useState(0);
+  const [recordDuration, setRecordDuration] = useState(10);
+  const iframeRef = useRef<HTMLIFrameElement>(null);
+
+  const end = useRef<HTMLDivElement>(null);
+  const started = useRef(false);
+  const settled = useRef<string | null>(null);
+
   const settle = useServerFn(settleBuilds);
   const modelCommand = useServerFn(runModelCommand);
+
+  const access = useAccess();
+  const credits = useCredits();
   const modelState = useModelState();
 
   const project = useQuery({
     queryKey: ["project", projectId],
     queryFn: async () =>
-      (await supabase.from("projects").select("*").eq("id", projectId).maybeSingle()).data,
+      (await supabase.from("projects").select("*").eq("id", projectId).single()).data,
   });
+
   const files = useQuery({
     queryKey: ["files", projectId],
     queryFn: async () =>
       (
         await supabase
           .from("project_files")
-          .select("id, path, content")
+          .select("path, content")
           .eq("project_id", projectId)
           .order("path")
       ).data ?? [],
@@ -101,35 +105,77 @@ function Workspace() {
       (
         await supabase
           .from("builds")
-          .select(
-            "id, kind, status, model, model_slug, build_mode, prompt, credits_charged, input_tokens, output_tokens, started_at, finished_at, heartbeat_at, changes, events, progress",
-          )
+          .select("*")
           .eq("project_id", projectId)
           .order("started_at", { ascending: false })
-          .limit(30)
+          .limit(20)
       ).data ?? [],
-    refetchInterval: (q) => (q.state.data?.[0]?.status === "running" ? 2500 : false),
   });
 
-  const [tab, setTab] = useState<Tab>("chat");
-  const [prompt, setPrompt] = useState("");
-  const [kind, setKind] = useState<RunKind>("build");
-  const [attachments, setAttachments] = useState<Attachment[]>([]);
-  const [active, setActive] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  const [previewKey, setPreviewKey] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  const started = useRef(false);
-  const settled = useRef<string | null>(null);
-  const lastRunning = useRef<string | undefined>(undefined);
-  const end = useRef<HTMLDivElement>(null);
+  // Listen to video recorder messages from inside the preview iframe
+  useEffect(() => {
+    function onMsg(ev: MessageEvent) {
+      if (!ev.data || ev.data.source !== "xynn-preview") return;
+      if (ev.data.type === "record-started") {
+        setRecording(true);
+        setRecordProgress(0);
+        toast.info(`Mulai merekam video 60 FPS (${ev.data.duration}s)...`);
+      } else if (ev.data.type === "record-progress") {
+        setRecordProgress(ev.data.percent ?? 0);
+      } else if (ev.data.type === "record-done") {
+        setRecording(false);
+        setRecordProgress(100);
+        try {
+          const a = document.createElement("a");
+          a.href = ev.data.dataUrl;
+          const cleanName = (project.data?.name || "xynn-animation")
+            .toLowerCase()
+            .replace(/[^a-z0-9_-]/g, "-")
+            .replace(/--+/g, "-");
+          a.download = `${cleanName}-${Date.now()}.mp4`;
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          toast.success("Video MP4 berhasil diekspor dan diunduh!");
+        } catch {
+          toast.error("Gagal memproses unduhan video.");
+        }
+      } else if (ev.data.type === "record-error") {
+        setRecording(false);
+        toast.error(ev.data.message || "Gagal merekam video animasi.");
+      }
+    }
+    window.addEventListener("message", onMsg);
+    return () => window.removeEventListener("message", onMsg);
+  }, [project.data?.name]);
+
+  function triggerExportVideo() {
+    if (recording) return;
+    const frame = iframeRef.current;
+    if (!frame || !frame.contentWindow) {
+      toast.error("Preview belum siap untuk direkam.");
+      return;
+    }
+    setRecording(true);
+    setRecordProgress(0);
+    frame.contentWindow.postMessage(
+      { type: "xynn-start-recording", duration: recordDuration, fps: 60 },
+      "*"
+    );
+  }
 
   const p = project.data;
-  const tool = p ? getTool(p.tool_id) : undefined;
-  const model = p ? getModel(p.model) : undefined;
-  const mode = p ? getMode(p.model, p.build_mode) : undefined;
-  const current = files.data?.find((f) => f.path === active) ?? files.data?.[0];
+  const tool = TOOLS.find((t) => t.id === p?.tool_id) ?? TOOLS[0]!;
+  const mode = BUILD_MODES.find((m) => m.id === p?.build_mode) ?? BUILD_MODES[0]!;
+  const model = p?.model ?? "gemini";
+  const modelLabel = model === "gemini" ? activeLabel(modelState.data) : (p?.model ?? "Model");
+  const gemini = model === "gemini" ? previewGemini(modelState.data, mode.id) : null;
+  const geminiVersion = gemini ? gemini.version.name : undefined;
+
+  const run = useRun(projectId);
+  const failedRun = useFailedRun(projectId);
   const latest = builds.data?.[0];
+
   /** A run this screen did not start (it was started before leaving) that the server is still working on. */
   const running = !run && latest?.status === "running" ? latest : undefined;
   const busy = run !== undefined || running !== undefined;
@@ -143,26 +189,22 @@ function Workspace() {
       ["pbuilds", projectId],
       ["credits"],
       ["transactions"],
-    ]) {
+      MODEL_STATE_KEY,
+    ])
       void queryClient.invalidateQueries({ queryKey });
-    }
   }, [projectId, queryClient]);
 
+  // A build left running before the page reloaded: poll until it finishes, or declare it dead when its heartbeat stops.
   useEffect(() => {
-    if (current) setDraft(current.content);
-  }, [current?.id, current?.content]);
+    if (!running) return;
+    const interval = setInterval(refresh, 2500);
+    return () => clearInterval(interval);
+  }, [running, refresh]);
 
-  useEffect(() => {
-    if (!busy) return;
-    setNow(Date.now());
-    const id = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(id);
-  }, [busy]);
-
-  // A run that went silent on the server is closed and refunded instead of spinning forever.
   useEffect(() => {
     if (!running || settled.current === running.id) return;
-    if (now - new Date(running.heartbeat_at).getTime() < SILENT_MS) return;
+    const silent = Date.now() - new Date(running.heartbeat_at ?? running.started_at).getTime();
+    if (silent < 45_000) return;
     settled.current = running.id;
     void settle()
       .then(() => {
@@ -170,29 +212,17 @@ function Workspace() {
         refresh();
       })
       .catch(() => undefined);
-  }, [running, now, settle, refresh]);
-
-  useEffect(() => {
-    if (lastRunning.current && !running && !run) {
-      refresh();
-      setPreviewKey((k) => k + 1);
-    }
-    lastRunning.current = running?.id;
-  }, [running?.id, run, refresh]);
-
-  useEffect(() => {
-    end.current?.scrollIntoView({ block: "end" });
-  }, [count, run?.text, run?.events.length, running?.id, tab]);
+  }, [running, refresh, settle]);
 
   const send = useCallback(
-    (text: string, as: RunKind, files: Attachment[]) => {
-      if (!text.trim()) return;
+    (text: string, sendKind: RunKind, sendAttachments: Attachment[]) => {
+      if (!text.trim() && sendAttachments.length === 0) return;
+      if (busy) return;
 
-      // Model commands ("Ganti ke Hydrogen 4", "Kunci model ini") skip the build: no credits, no files.
-      // They also work while a build runs; the running build keeps its model and the change applies to the next one.
-      if (files.length === 0 && parseModelCommand(text)) {
+      // Handle chat commands like "Ganti ke Gemini 3.5 Flash", "Kunci model ini", "AI Otomatis"
+      const isCmd = sendAttachments.length === 0 && parseModelCommand(text) !== null;
+      if (isCmd) {
         setPrompt("");
-        setTab("chat");
         void modelCommand({ data: { projectId, text: text.trim() } })
           .then((r) => {
             if (!r.handled) return;
@@ -211,39 +241,37 @@ function Workspace() {
         return;
       }
 
-      // Baca instruksi dari Brankas Skill jika ada
-      const vaultCustom =
-        typeof window !== "undefined"
-          ? localStorage.getItem("xynn:custom_vault_instruction")
-          : null;
-      const finalFiles = [...files];
-      if (vaultCustom && vaultCustom.trim()) {
-        finalFiles.push({ name: "vault-instruction.md", content: vaultCustom.trim() });
-      }
+      const filesPayload = sendAttachments
+        .filter((a) => !a.image)
+        .map((a) => ({ name: a.name, content: a.content }));
+      const imagesPayload = sendAttachments
+        .map((a) => a.image)
+        .filter((img): img is string => typeof img === "string");
 
-      const ok = startRun({
+      const combinedPrompt = withAttachments(text.trim(), filesPayload);
+
+      startRun({
         projectId,
-        prompt: withAttachments(
-          text.trim(),
-          finalFiles.map((f) =>
-            f.image ? { name: f.name, content: "(foto terlampir, lihat gambarnya)" } : f,
-          ),
-        ),
-        kind: as,
-        images: files.flatMap((f) => (f.image ? [f.image] : [])),
+        prompt: combinedPrompt,
+        kind: sendKind,
+        images: imagesPayload,
         baseCount: count,
-        queryClient,
+        onEvent: () => refresh(),
+        onDone: () => {
+          refresh();
+          setPreviewKey((k) => k + 1);
+        },
+        onError: (err) => {
+          refresh();
+          toast.error(err.message);
+        },
       });
 
-      if (!ok) {
-        toast.error("Masih ada proses lain yang berjalan. Tunggu sampai selesai.");
-        return;
-      }
       setPrompt("");
       setAttachments([]);
       setTab("chat");
     },
-    [projectId, count, queryClient, modelCommand],
+    [busy, count, modelCommand, projectId, refresh],
   );
 
   useEffect(() => {
@@ -254,15 +282,13 @@ function Workspace() {
     if (!first) return;
     sessionStorage.removeItem(key);
 
-    let initialAttachments: Attachment[] = [];
-    try {
-      const attRaw = sessionStorage.getItem(`xynn:autostart:att:${projectId}`);
-      if (attRaw) {
-        initialAttachments = JSON.parse(attRaw) as Attachment[];
-        sessionStorage.removeItem(`xynn:autostart:att:${projectId}`);
-      }
-    } catch {
-      // fallback aman
+    const initialAttachments: Attachment[] = [];
+    const customVault = localStorage.getItem("xynn:custom_vault_instruction");
+    if (customVault && customVault.trim().length > 0) {
+      initialAttachments.push({
+        name: "vault-instruction.md",
+        content: customVault.trim(),
+      });
     }
 
     send(first, "build", initialAttachments);
@@ -270,53 +296,91 @@ function Workspace() {
 
   async function updateProject(patch: { model?: string; build_mode?: string }) {
     const { error } = await supabase.from("projects").update(patch).eq("id", projectId);
-    if (error) toast.error("Gagal menyimpan pilihan.");
-    void queryClient.invalidateQueries({ queryKey: ["project", projectId] });
+    if (error) {
+      toast.error("Pilihan gagal disimpan.");
+      return;
+    }
+    refresh();
   }
+
   async function saveFile() {
-    if (!current) return;
+    if (!active) return;
     const { error } = await supabase
       .from("project_files")
-      .update({ content: draft })
-      .eq("id", current.id);
-    if (error) toast.error("Gagal menyimpan file.");
-    else {
-      toast.success(`${current.path} disimpan.`);
-      setPreviewKey((k) => k + 1);
-      void queryClient.invalidateQueries({ queryKey: ["files", projectId] });
+      .upsert({ project_id: projectId, path: active, content: draft });
+    if (error) {
+      toast.error("Gagal menyimpan file.");
+      return;
     }
+    toast.success("File tersimpan.");
+    refresh();
   }
-  async function addFile() {
-    const path = window.prompt("Nama file baru (mis. data.js)")?.trim();
-    if (!path || !/^[A-Za-z0-9_][A-Za-z0-9_./-]{0,80}$/.test(path)) return;
+
+  async function addFile(path: string) {
     const { error } = await supabase
       .from("project_files")
       .insert({ project_id: projectId, path, content: "" });
-    if (error) toast.error("Gagal membuat file (nama mungkin sudah dipakai).");
+    if (error) {
+      toast.error("Nama file sudah ada atau tidak valid.");
+      return;
+    }
     setActive(path);
-    void queryClient.invalidateQueries({ queryKey: ["files", projectId] });
-  }
-  async function deleteFile(id: string, path: string) {
-    if (!window.confirm(`Hapus ${path}?`)) return;
-    await supabase.from("project_files").delete().eq("id", id);
-    void queryClient.invalidateQueries({ queryKey: ["files", projectId] });
+    setDraft("");
+    refresh();
   }
 
-  if (project.isLoading)
+  async function deleteFile(path: string) {
+    const { error } = await supabase
+      .from("project_files")
+      .delete()
+      .eq("project_id", projectId)
+      .eq("path", path);
+    if (error) {
+      toast.error("Gagal menghapus file.");
+      return;
+    }
+    if (active === path) {
+      setActive(null);
+      setDraft("");
+    }
+    refresh();
+  }
+
+  const current = (files.data ?? []).find((f) => f.path === active);
+  useEffect(() => {
+    if (current && draft !== current.content) setDraft(current.content);
+  }, [current, draft]);
+
+  useEffect(() => {
+    end.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages.data?.length, run?.events.length]);
+
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => {
+    if (!busy) return;
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [busy]);
+
+  const progress = (running?.progress ?? {}) as { chars?: number; tail?: string };
+  const liveKind: RunKind =
+    running?.kind === "chat" || running?.kind === "plan" ? running.kind : "build";
+
+  if (project.isPending) {
     return (
-      <div className="grid min-h-screen place-items-center">
-        <Loader2 className="animate-spin" />
+      <div className="flex h-screen items-center justify-center text-muted-foreground">
+        <Loader2 className="size-5 animate-spin" />
       </div>
     );
-  if (!p || !tool || !model) {
+  }
+
+  if (!p) {
     return (
-      <div className="grid min-h-screen place-items-center p-6 text-center">
-        <div>
-          <h1 className="text-2xl font-bold">Proyek tidak ditemukan</h1>
-          <Link to="/dashboard" className="mt-3 inline-block text-primary hover:underline">
-            Ke dashboard
-          </Link>
-        </div>
+      <div className="flex h-screen flex-col items-center justify-center gap-3 p-4 text-center">
+        <p className="text-sm text-muted-foreground">Proyek tidak ditemukan.</p>
+        <Link to="/dashboard" className="text-sm text-primary underline underline-offset-4">
+          Kembali ke Dashboard
+        </Link>
       </div>
     );
   }
@@ -327,105 +391,94 @@ function Workspace() {
   const buildRuns = (builds.data ?? []).filter((b) => b.kind === "build");
   const lastChanged = buildRuns.find((b) => Array.isArray(b.changes) && b.changes.length > 0);
   const changes = (lastChanged?.changes ?? []) as unknown as (FileChange & { before?: string })[];
-  const liveKind = run?.kind ?? (running?.kind as RunKind | undefined) ?? "build";
-  const progress = (running?.progress ?? {}) as { chars?: number; tail?: string };
-  const panel: Tab = tab === "chat" ? "preview" : tab;
-  // Next build's Gemini version and price, resolved by the same rule as the build server.
-  const gemini =
-    model.id === "gemini" && mode && modelState.data
-      ? previewGemini(
-          modelState.data,
-          {
-            prompt,
-            toolId: p?.tool_id ?? "",
-            fileCount: files.data?.length ?? 0,
-            mode: mode.id,
-            kind,
-            escalate:
-              buildRuns[0]?.status === "failed" || buildRuns[0]?.status === "done_with_issues",
-          },
-          mode.cost,
-        )
-      : null;
-  const geminiVersion = gemini
-    ? gemini.source === "auto"
-      ? `AI Otomatis → ${gemini.label}`
-      : gemini.source === "default"
-        ? activeLabel(modelState.data)
-        : gemini.label
-    : undefined;
-  const status = busy
-    ? `${KIND_WORD[liveKind] ?? "Bekerja"}…`
-    : `${buildRuns.length ? `Build #${buildRuns.length} · ` : ""}${model.id === "gemini" ? `Google Gemini · ${geminiVersion ?? "…"}` : model.name}${mode ? ` ${mode.name}` : ""}`;
+
+  const panel = tab === "chat" ? "preview" : tab;
 
   return (
-    <div className="flex h-dvh flex-col bg-background">
-      <header className="grid h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b px-2">
-        <Button asChild variant="ghost" size="icon">
-          <Link to="/dashboard" aria-label="Kembali ke proyek">
+    <div className="flex h-screen flex-col bg-background text-foreground">
+      <header className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-2 border-b px-3 py-2">
+        <div className="flex items-center gap-2">
+          <Link
+            to="/dashboard"
+            aria-label="Kembali ke dashboard"
+            className="flex size-9 items-center justify-center rounded-xl border hover:bg-secondary"
+          >
             <ChevronLeft />
           </Link>
-        </Button>
-        <UsageSheet
-          balance={credits.data?.balance}
-          plan={access.data?.planName}
-          runs={builds.data ?? []}
-        >
           <button
             type="button"
-            aria-label="Lihat saldo dan pemakaian kredit"
-            className="mx-auto grid min-w-0 max-w-full justify-items-center rounded-xl px-3 py-1 hover:bg-secondary"
+            onClick={() => setUsageOpen(true)}
+            className="group flex max-w-[14rem] items-center gap-1.5 rounded-xl px-2 py-1 text-left hover:bg-secondary sm:max-w-xs"
           >
-            <span className="flex min-w-0 max-w-full items-center gap-1">
-              <span className="truncate font-display text-sm font-bold">{p.name}</span>
-              <ChevronDown className="size-3.5 shrink-0 text-muted-foreground" />
-            </span>
-            <span className="flex max-w-full items-center gap-1.5 text-[0.6875rem] text-muted-foreground">
-              {busy ? <Loader2 className="size-3 shrink-0 animate-spin text-primary" /> : null}
-              <span className="truncate">
-                {status} · {credits.data?.balance ?? "…"} kredit
+            <div className="min-w-0">
+              <span className="block truncate text-sm font-semibold">{p.name}</span>
+              <span className="block truncate text-xs text-muted-foreground">
+                {modelLabel} · {credits.data?.balance ?? 0} kredit
               </span>
-            </span>
+            </div>
+            <ChevronDown className="size-3.5 shrink-0 text-muted-foreground group-hover:text-foreground" />
           </button>
-        </UsageSheet>
-        <PublishSheet
-          projectId={projectId}
-          name={p.name}
-          canPublish={doc !== null}
-          free={access.data?.planId === "free"}
-        />
+        </div>
+
+        <nav
+          aria-label="Tampilan workspace"
+          className="flex justify-center gap-1 lg:justify-start"
+        >
+          {(
+            [
+              ["chat", "Percakapan"],
+              ["preview", "Preview"],
+              ["changes", `Perubahan${changes.length ? ` (${changes.length})` : ""}`],
+              ["code", "Kode"],
+            ] as const
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => setTab(key)}
+              className={cn(
+                "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                tab === key
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+                key !== "chat" && "hidden lg:inline-flex",
+              )}
+            >
+              {label}
+            </button>
+          ))}
+        </nav>
+
+        <div className="flex items-center gap-2">
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => setPublishOpen(true)}
+            className="rounded-full"
+          >
+            Publikasikan
+          </Button>
+        </div>
       </header>
 
-      <div
-        className="flex shrink-0 gap-1 overflow-x-auto border-b px-2 py-1.5"
-        role="tablist"
-        aria-label="Tampilan proyek"
-      >
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            role="tab"
-            aria-selected={tab === t.id}
-            onClick={() => setTab(t.id)}
-            className={cn(
-              "shrink-0 rounded-full px-3.5 py-1.5 text-sm font-medium",
-              t.id === "chat" && "lg:hidden",
-              tab === t.id || (t.id === "preview" && tab === "chat")
-                ? "bg-secondary text-foreground"
-                : "text-muted-foreground",
-              t.id === "preview" &&
-                tab === "chat" &&
-                "max-lg:bg-transparent max-lg:text-muted-foreground",
-            )}
-          >
-            {t.label}
-            {t.id === "changes" && changes.length ? ` · ${changes.length}` : ""}
-          </button>
-        ))}
-      </div>
+      <UsageSheet
+        open={usageOpen}
+        onOpenChange={setUsageOpen}
+        projectId={projectId}
+        balance={credits.data?.balance ?? 0}
+        quota={access.data?.quota}
+        planName={access.data?.planName ?? "Free"}
+      />
 
-      <div className="grid min-h-0 flex-1 lg:grid-cols-[27rem_minmax(0,1fr)]">
+      <PublishSheet
+        open={publishOpen}
+        onOpenChange={setPublishOpen}
+        project={p}
+        planId={access.data?.planId ?? "free"}
+        onPublished={refresh}
+      />
+
+      <div className="grid min-h-0 flex-1 lg:grid-cols-[minmax(0,28rem)_minmax(0,1fr)]">
         <section
           aria-label="Percakapan"
           className={cn(
@@ -510,222 +563,303 @@ function Workspace() {
             <div ref={end} />
           </div>
 
-          {failedRun && !run && !running && (
-            <div className="mx-auto mb-3 flex max-w-4xl items-center justify-between gap-3 rounded-2xl border border-destructive/40 bg-destructive/10 px-4 py-2.5 text-xs text-foreground shadow-sm">
-              <div className="min-w-0 flex-1 truncate">
-                <span className="font-bold text-destructive">Koneksi sempat terputus:</span>{" "}
-                <span className="text-muted-foreground">{failedRun.prompt.slice(0, 70)}...</span>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const { prompt: pText, kind: pKind, images: pImgs } = failedRun;
-                    clearFailedRun(projectId);
-                    send(
-                      pText,
-                      pKind,
-                      pImgs.map((img) => ({ name: "attachment.jpg", content: "", image: img })),
-                    );
-                  }}
-                  className="rounded-lg bg-destructive px-3 py-1 font-semibold text-destructive-foreground hover:bg-destructive/90 transition-colors"
-                >
-                  Coba Ulang
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPrompt(failedRun.prompt);
-                    clearFailedRun(projectId);
-                  }}
-                  className="rounded-lg border border-border bg-card px-2.5 py-1 text-foreground hover:bg-secondary transition-colors"
-                >
-                  Salin ke Input
-                </button>
-                <button
-                  type="button"
-                  onClick={() => clearFailedRun(projectId)}
-                  className="p-1 text-muted-foreground hover:text-foreground"
-                  title="Tutup"
-                >
-                  ✕
-                </button>
-              </div>
-            </div>
-          )}
+                {failedRun && (
+        <div className="border-t border-destructive/30 bg-destructive/10 px-3.5 py-2 text-xs text-destructive flex items-center justify-between gap-2">
+          <span className="truncate font-medium">
+            Koneksi sempat terputus. Prompt sebelumnya tersimpan.
+          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                const { prompt: pText, kind: pKind, images: pImgs } = failedRun;
+                clearFailedRun(projectId);
+                send(
+                  pText,
+                  pKind,
+                  pImgs.map((img) => ({
+                    name: "attachment.jpg",
+                    content: "",
+                    image: img
+                  })),
+                );
+              }}
+              className="rounded-lg bg-destructive px-3 py-1 font-semibold text-destructive-foreground hover:bg-destructive/90 transition-colors"
+            >
+              Coba Ulang
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setPrompt(failedRun.prompt);
+                clearFailedRun(projectId);
+              }}
+              className="rounded-lg border border-border bg-card px-2.5 py-1 text-foreground hover:bg-secondary transition-colors"
+            >
+              Salin ke Input
+            </button>
+            <button
+              type="button"
+              onClick={() => clearFailedRun(projectId)}
+              className="p-1 text-muted-foreground hover:text-foreground"
+              title="Tutup"
+            >
+              ×
+            </button>
+          </div>
+        </div>
+      )}
 
-          <WorkspaceComposer
-            value={prompt}
-            onChange={setPrompt}
-            kind={kind}
-            onKind={setKind}
-            attachments={attachments}
-            onAttachments={setAttachments}
-            onSend={() => send(prompt, kind, attachments)}
-            busy={busy}
-            model={model}
-            mode={mode}
-            allowed={access.data?.models}
-            chatCost={access.data?.chatCost ?? 1}
-            balance={credits.data?.balance}
-            quota={access.data?.quota}
-            onTab={setTab}
-            onPick={(patch) => void updateProject(patch)}
-            geminiVersion={geminiVersion}
-            geminiLocked={modelState.data?.prefs.locked}
-            buildCost={gemini?.cost}
-            costOf={
-              gemini ? (id, fallback) => versionCost(gemini.versionId, id, fallback) : undefined
-            }
-            isCommand={attachments.length === 0 && parseModelCommand(prompt) !== null}
-          />
-        </section>
+      <WorkspaceComposer
+        value={prompt}
+        onChange={setPrompt}
+        kind={kind}
+        onKind={setKind}
+        attachments={attachments}
+        onAttachments={setAttachments}
+        onSend={() => send(prompt, kind, attachments)}
+        busy={busy}
+        model={model}
+        mode={mode}
+        allowed={access.data?.models}
+        chatCost={access.data?.chatCost ?? 1}
+        balance={credits.data?.balance}
+        quota={access.data?.quota}
+        onTab={setTab}
+        onPick={(patch) => void updateProject(patch)}
+        geminiVersion={geminiVersion}
+        geminiLocked={modelState.data?.prefs.locked}
+        buildCost={gemini?.cost}
+        costOf={
+          gemini ? (id, fallback) => versionCost(gemini.versionId, id, fallback) : undefined
+        }
+        isCommand={attachments.length === 0 && parseModelCommand(prompt) !== null}
+      />
+    </section>
 
-        <section
-          aria-label="Hasil proyek"
-          className={cn("min-h-0 min-w-0 flex-col lg:flex", tab === "chat" ? "hidden" : "flex")}
-        >
-          {panel === "preview" ? (
-            doc ? (
-              <div className="relative flex min-h-0 flex-1">
-                <iframe
-                  key={previewKey}
-                  title="Live preview"
-                  sandbox="allow-scripts allow-pointer-lock"
-                  srcDoc={doc}
-                  className="size-full min-h-[60vh] border-0 bg-card"
-                />
-                <Button
-                  size="icon"
-                  variant="secondary"
-                  aria-label="Muat ulang preview"
-                  onClick={() => setPreviewKey((k) => k + 1)}
-                  className="absolute right-3 top-3 rounded-full shadow-float"
-                >
-                  <RotateCw />
-                </Button>
-              </div>
-            ) : (
-              <p className="p-6 text-sm text-muted-foreground">
-                {tool.kind === "text"
-                  ? "Tool ini menghasilkan teks. Hasilnya ada di percakapan dan di tab Kode."
-                  : busy
-                    ? "Hasil muncul di sini begitu AI selesai."
-                    : "Belum ada hasil untuk ditampilkan. Kirim permintaan build dulu."}
-              </p>
-            )
-          ) : null}
-
-          {panel === "changes" ? (
-            <div className="min-h-0 flex-1 overflow-y-auto p-3">
-              <ChangeList
-                changes={changes}
-                current={new Map((files.data ?? []).map((f) => [f.path, f.content]))}
-              />
-            </div>
-          ) : null}
-
-          {panel === "code" ? (
-            <div className="flex min-h-0 flex-1 flex-col">
-              <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b p-2">
-                <FileList
-                  files={files.data ?? []}
-                  active={current?.path}
-                  onPick={setActive}
-                  onAdd={addFile}
-                  onDelete={deleteFile}
-                />
-                <Button size="sm" variant="outline" onClick={saveFile} disabled={!dirty}>
-                  <Save /> Simpan
-                </Button>
-              </div>
-              {current ? (
-                <textarea
-                  aria-label={`Isi ${current.path}`}
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  spellCheck={false}
-                  className="min-h-64 w-full flex-1 resize-none bg-navy p-4 font-mono text-[0.8125rem] leading-relaxed text-navy-foreground outline-hidden"
-                />
+    <section
+      aria-label="Hasil proyek"
+      className={cn("min-h-0 min-w-0 flex-col lg:flex", tab === "chat" ? "hidden" : "flex")}
+    >
+      {panel === "preview" ? (
+        doc ? (
+          <div className="relative flex min-h-0 flex-1">
+            <iframe
+              ref={iframeRef}
+              key={previewKey}
+              title="Live preview"
+              sandbox="allow-scripts allow-pointer-lock allow-downloads"
+              srcDoc={doc}
+              className="size-full min-h-[60vh] border-0 bg-card"
+            />
+            <div className="absolute right-3 top-3 flex items-center gap-2">
+              {recording ? (
+                <div className="flex items-center gap-2 rounded-full border border-primary/40 bg-card/95 px-3 py-1.5 text-xs font-semibold text-primary shadow-float backdrop-blur-md">
+                  <Loader2 className="size-3.5 animate-spin" />
+                  <span>Merekam {recordProgress}%</span>
+                </div>
               ) : (
-                <p className="p-6 text-sm text-muted-foreground">
-                  Belum ada file. Kirim permintaan build atau tambah file.
-                </p>
+                <div className="flex items-center gap-1 rounded-full border border-border bg-card/95 p-1 shadow-float backdrop-blur-md">
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={recording || !doc}
+                    onClick={triggerExportVideo}
+                    className="h-8 gap-1.5 rounded-full px-3 text-xs font-semibold text-foreground hover:bg-primary/10 hover:text-primary transition-colors"
+                    title="Export animasi canvas menjadi video MP4 60 FPS"
+                  >
+                    <Film className="size-3.5 text-primary" />
+                    <span>Export MP4</span>
+                  </Button>
+                  <select
+                    value={recordDuration}
+                    onChange={(e) => setRecordDuration(Number(e.target.value))}
+                    disabled={recording}
+                    aria-label="Pilih durasi video"
+                    className="h-7 rounded-full border-0 bg-transparent pr-1.5 text-[11px] font-medium text-muted-foreground outline-none cursor-pointer"
+                  >
+                    <option value={5}>5s</option>
+                    <option value={10}>10s</option>
+                    <option value={15}>15s</option>
+                    <option value={30}>30s</option>
+                  </select>
+                </div>
               )}
+              <Button
+                size="icon"
+                variant="secondary"
+                aria-label="Muat ulang preview"
+                onClick={() => setPreviewKey((k) => k + 1)}
+                className="size-8 rounded-full shadow-float"
+              >
+                <RotateCw className="size-4" />
+              </Button>
             </div>
-          ) : null}
-        </section>
-      </div>
-    </div>
-  );
+          </div>
+        ) : (
+          <p className="p-6 text-sm text-muted-foreground">
+            {tool.kind === "text"
+              ? "Tool ini menghasilkan teks. Hasilnya ada di percakapan dan di tab Kode."
+              : busy
+                ? "Hasil akan muncul di sini begitu AI selesai."
+                : "Belum ada hasil untuk ditampilkan. Kirim permintaan build dulu."}
+          </p>
+        )
+      ) : null}
+
+      {panel === "changes" ? (
+        <div className="min-h-0 flex-1 overflow-y-auto p-3">
+          <ChangeList
+            changes={changes}
+            current={new Map((files.data ?? []).map((f) => [f.path, f.content]))}
+          />
+        </div>
+      ) : null}
+
+      {panel === "code" ? (
+        <div className="flex min-h-0 flex-1 flex-col">
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 border-b p-2">
+            <FileList
+              files={files.data ?? []}
+              active={current?.path}
+              onPick={setActive}
+              onAdd={addFile}
+              onDelete={deleteFile}
+            />
+            <Button size="sm" variant="outline" onClick={saveFile} disabled={!dirty}>
+              <Save /> Simpan
+            </Button>
+          </div>
+          {current ? (
+            <textarea
+              aria-label={`Isi ${current.path}`}
+              value={draft}
+              onChange={(e) => setDraft(e.target.value)}
+              spellCheck={false}
+              className="min-h-64 w-full flex-1 resize-none bg-navy p-4 font-mono text-[0.8125rem] leading-relaxed text-navy-foreground outline-hidden"
+            />
+          ) : (
+            <p className="p-6 text-sm text-muted-foreground">
+              Belum ada file. Kirim permintaan build atau tambah file.
+            </p>
+          )}
+        </div>
+      ) : null}
+    </section>
+  </div>
+</div>
+);
 }
 
 function UserBubble({ content }: { content: string }) {
-  const { text, names } = splitAttachments(content);
-  return (
-    <div className="ml-auto w-fit max-w-[88%] rounded-2xl rounded-br-md bg-navy px-3.5 py-2.5 text-sm leading-relaxed text-navy-foreground">
-      <p className="whitespace-pre-wrap break-words">{text}</p>
-      {names.length ? (
-        <ul className="mt-1.5 flex flex-wrap gap-1">
-          {names.map((n) => (
-            <li
-              key={n}
-              className="inline-flex items-center gap-1 rounded-full bg-background/15 px-2 py-0.5 font-mono text-[0.6875rem]"
-            >
-              <FileText className="size-3" /> {n}
-            </li>
-          ))}
-        </ul>
-      ) : null}
-    </div>
-  );
+const { text, attachments } = splitAttachments(content);
+return (
+  <div className="ml-auto max-w-[92%] space-y-1.5">
+    {attachments.length > 0 ? (
+      <div className="flex flex-wrap justify-end gap-1.5">
+        {attachments.map((a) => (
+          <span
+            key={a.name}
+            className="inline-flex items-center gap-1 rounded-full border bg-secondary px-2.5 py-0.5 text-xs text-muted-foreground"
+          >
+            <FileText className="size-3" />
+            <span className="truncate">{a.name}</span>
+          </span>
+        ))}
+      </div>
+    ) : null}
+    {text ? (
+      <div className="rounded-2xl rounded-br-md bg-primary px-3.5 py-2 text-sm text-primary-foreground">
+        {text}
+      </div>
+    ) : null}
+  </div>
+);
 }
 
 function FileList({
-  files,
-  active,
-  onPick,
-  onAdd,
-  onDelete,
+files,
+active,
+onPick,
+onAdd,
+onDelete,
 }: {
-  files: { id: string; path: string }[];
-  active: string | undefined;
-  onPick: (path: string) => void;
-  onAdd: () => void;
-  onDelete: (id: string, path: string) => void;
+files: { path: string }[];
+active?: string;
+onPick: (p: string) => void;
+onAdd: (p: string) => void;
+onDelete: (p: string) => void;
 }) {
-  return (
-    <ul className="flex min-w-0 gap-1 overflow-x-auto" aria-label="File proyek">
-      {files.map((f) => (
-        <li
-          key={f.id}
-          className={cn(
-            "flex shrink-0 items-center rounded-md",
-            f.path === active ? "bg-secondary" : "hover:bg-secondary/60",
-          )}
-        >
-          <button
-            type="button"
-            onClick={() => onPick(f.path)}
-            className="px-2 py-1.5 text-left font-mono text-xs"
-          >
-            {f.path}
-          </button>
+const [adding, setAdding] = useState(false);
+const [name, setName] = useState("");
+
+function submit(e: React.FormEvent) {
+  e.preventDefault();
+  if (!name.trim()) return;
+  onAdd(name.trim());
+  setName("");
+  setAdding(false);
+}
+
+return (
+  <div className="flex flex-wrap items-center gap-1">
+    {files.map((f) => (
+      <div
+        key={f.path}
+        className={cn(
+          "group flex items-center gap-1 rounded-lg border px-2 py-1 text-xs",
+          f.path === active
+            ? "border-primary bg-primary/10 text-primary"
+            : "text-muted-foreground hover:bg-secondary hover:text-foreground",
+        )}
+      >
+        <button type="button" onClick={() => onPick(f.path)} className="truncate font-mono">
+          {f.path}
+        </button>
+        {files.length > 1 ? (
           <button
             type="button"
             aria-label={`Hapus ${f.path}`}
-            onClick={() => onDelete(f.id, f.path)}
-            className="px-1.5 text-muted-foreground hover:text-destructive"
+            onClick={() => onDelete(f.path)}
+            className="opacity-0 group-hover:opacity-100 hover:text-destructive"
           >
-            <Trash2 className="size-3.5" />
+            <Trash2 className="size-3" />
           </button>
-        </li>
-      ))}
-      <li className="shrink-0">
-        <Button variant="ghost" size="sm" onClick={onAdd}>
-          <FilePlus /> File baru
+        ) : null}
+      </div>
+    ))}
+    {adding ? (
+      <form onSubmit={submit} className="flex items-center gap-1">
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="nama.js"
+          className="h-7 w-28 rounded-md border bg-transparent px-2 text-xs font-mono outline-hidden"
+        />
+        <Button size="sm" type="submit" variant="ghost" className="h-7 px-2 text-xs">
+          OK
         </Button>
-      </li>
-    </ul>
-  );
+        <Button
+          size="sm"
+          type="button"
+          variant="ghost"
+          onClick={() => setAdding(false)}
+          className="h-7 px-2 text-xs"
+        >
+          Batal
+        </Button>
+      </form>
+    ) : (
+      <Button
+        size="sm"
+        variant="ghost"
+        onClick={() => setAdding(true)}
+        className="h-7 gap-1 px-2 text-xs"
+      >
+        <FilePlus className="size-3" /> Tambah file
+      </Button>
+    )}
+  </div>
+);
 }
