@@ -43,6 +43,7 @@ import {
   type CommandResult,
 } from "./model-prefs.server";
 import { splitAttachments } from "./run";
+import { pluginPromptFor } from "./plugins.server";
 
 type Emit = (event: BuildEvent) => void;
 type Effort = "low" | "medium" | "high";
@@ -238,7 +239,8 @@ interface Usage {
   output: number;
 }
 
-async function callModel(
+/** One model call (any provider) with the Gemini router; shared by builds and the 3D Story Studio. */
+export async function callModel(
   model: ModelDef,
   route: RouteState,
   effort: Effort | null,
@@ -474,7 +476,7 @@ After the last file add one block:
 <2 to 5 short bullet points, in the user's language, saying what you built or changed>
 Write nothing else outside these blocks.`;
 
-function systemPrompt(tool: ToolDef, firstBuild: boolean, prompt?: string): string {
+function systemPrompt(tool: ToolDef, firstBuild: boolean, prompt?: string, plugins = ""): string {
   // The Skill Vault travels inside the prompt; pick built-in skills from the request alone and give the vault its own top-priority section.
   const { request, vault } = prompt ? splitVault(prompt) : { request: "", vault: null };
   const base = `=== XYNN AI MASTER VAULT V3.8 ACTIVE ===
@@ -499,6 +501,7 @@ If the request gives enough to start, build it and make sensible choices yoursel
     return `${base}
 Write your full answer in Markdown into a single file named notes.md. If notes.md already exists, return the updated complete document.
 ${skills?.prompt ?? ""}
+${plugins}
 ${userSkill}
 ${FORMAT_RULES}`;
   }
@@ -506,15 +509,16 @@ ${FORMAT_RULES}`;
   return `${base}
 When project files already exist, continue from them: change only what the request needs and keep everything else working. Do not rebuild from scratch.${ask}
 ${skills?.prompt ?? ""}
+${plugins}
 ${userSkill}
 ${FORMAT_RULES}`;
 }
 
-function talkPrompt(tool: ToolDef, kind: "chat" | "plan"): string {
+function talkPrompt(tool: ToolDef, kind: "chat" | "plan", plugins = ""): string {
   const base = `=== XYNN AI MASTER VAULT V3.8 ORCHESTRATOR ===
 You are the Master Orchestrator and Consultation Specialist of XYNN AI Studio for the tool "${tool.name}".
 Answer in the language of the user's message. You can inspect project files and previous conversation.
-You cannot change files in this mode: do not output file blocks.`;
+You cannot change files in this mode: do not output file blocks.${plugins ? `\n${plugins}` : ""}`;
 
   if (kind === "plan") {
     return `${base}
@@ -1084,6 +1088,11 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
       });
     }
 
+    // Installed plugins: one shared section, the same for whichever model this run resolves to.
+    const plugins = await pluginPromptFor(input.userId, splitVault(input.prompt).request);
+    if (plugins.used.length)
+      send({ type: "log", text: `Plugin dipakai: ${plugins.used.join(", ")}.` });
+
     if (input.kind !== "build") {
       send({
         type: "stage",
@@ -1102,7 +1111,7 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
           model,
           route!,
           input.kind === "plan" ? "medium" : "low",
-          talkPrompt(tool, input.kind),
+          talkPrompt(tool, input.kind, plugins.section),
           userPrompt(input.prompt, files, null, history),
           usage,
           onDelta(input.kind),
@@ -1198,7 +1207,7 @@ Plain text only, concise numbered steps (max 8 steps). No code.`,
       model,
       route!,
       effort,
-      systemPrompt(tool, files.length === 0, input.prompt),
+      systemPrompt(tool, files.length === 0, input.prompt, plugins.section),
       // The vault is already in the system prompt; send it once.
       userPrompt(splitVault(input.prompt).request, files, plan, history),
       usage,
