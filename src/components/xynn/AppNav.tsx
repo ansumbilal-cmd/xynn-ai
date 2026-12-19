@@ -1,6 +1,6 @@
 import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useQueryClient } from "@tanstack/react-query";
-import { Coins, FolderKanban, LogOut, Sparkles, Wrench } from "lucide-react";
+import { Coins, FolderKanban, LogOut, Plug, Sparkles, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { supabase } from "@/integrations/supabase/client";
 import { BounceItem } from "./Bounce";
@@ -11,6 +11,7 @@ import { useCredits, useMe } from "./data";
 const LINKS = [
   { to: "/studio", label: "Studio", short: "Buat", icon: Sparkles },
   { to: "/tools", label: "Tools", short: "Tools", icon: Wrench },
+  { to: "/plugins", label: "Plugin Hub", short: "Plugin", icon: Plug },
   { to: "/dashboard", label: "Dashboard", short: "Proyek", icon: FolderKanban },
   { to: "/credits", label: "Kredit", short: "Kredit", icon: Coins },
 ] as const;
@@ -58,7 +59,7 @@ export function AppNav() {
       </header>
 
       {/* Navigasi dock bawah HP keluar dari header */}
-      <nav data-dock aria-label="Navigasi utama" className="fixed inset-x-3 bottom-3 z-40 grid grid-cols-4 rounded-full border bg-card/95 px-2 pb-3 pt-2 shadow-float backdrop-blur-md sm:hidden">
+      <nav data-dock aria-label="Navigasi utama" className="fixed inset-x-3 bottom-3 z-40 grid grid-cols-5 rounded-full border bg-card/95 px-2 pb-3 pt-2 shadow-float backdrop-blur-md sm:hidden">
         {LINKS.map((l) => {
           const active = path === l.to || path.startsWith(`${l.to}/`);
           return (
