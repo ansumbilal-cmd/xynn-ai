@@ -12,7 +12,8 @@ export interface RunView {
 export function reduceEvents(events: BuildEvent[]): RunView {
   const view: RunView = { stages: {}, files: [], logs: [] };
   for (const e of events) {
-    if (e.type === "stage") view.stages[e.id] = { status: e.status, ...(e.detail ? { detail: e.detail } : {}) };
+    if (e.type === "stage")
+      view.stages[e.id] = { status: e.status, ...(e.detail ? { detail: e.detail } : {}) };
     else if (e.type === "file" && !view.files.includes(e.path)) view.files.push(e.path);
     else if (e.type === "log") view.logs.push(e.text);
   }
@@ -39,6 +40,10 @@ export interface SlashCommand {
   id: string;
   label: string;
   hint: string;
+  /** Small tag shown next to the command, for example "SKILL" for Plugin Hub skills. */
+  badge?: string;
+  /** Text put in the message box when picked, instead of running a built-in action. */
+  insert?: string;
 }
 
 /** What typing "/" in the message box offers. */
@@ -60,14 +65,22 @@ export function slashQuery(value: string): string | null {
   return /^\/\S*$/.test(value) ? value.slice(1).toLowerCase() : null;
 }
 
-/** Commands matching the typed text; those starting with it come first. */
-export function filterCommands(query: string): SlashCommand[] {
-  const hit = SLASH_COMMANDS.filter((c) => c.id.includes(query) || c.label.toLowerCase().includes(query));
-  return [...hit.filter((c) => c.id.startsWith(query)), ...hit.filter((c) => !c.id.startsWith(query))];
+/** Commands matching the typed text, built-ins plus any extra (Plugin Hub skills); those starting with it come first. */
+export function filterCommands(query: string, extraCommands: SlashCommand[] = []): SlashCommand[] {
+  const builtIn = new Set(SLASH_COMMANDS.map((c) => c.id));
+  const all = [...SLASH_COMMANDS, ...extraCommands.filter((c) => !builtIn.has(c.id))];
+  const hit = all.filter((c) => c.id.includes(query) || c.label.toLowerCase().includes(query));
+  return [
+    ...hit.filter((c) => c.id.startsWith(query)),
+    ...hit.filter((c) => !c.id.startsWith(query)),
+  ];
 }
 
 /** Credits left as a share of the plan's quota, 0 to 100; null while either number is unknown. */
-export function creditPercent(balance: number | undefined, quota: number | undefined): number | null {
+export function creditPercent(
+  balance: number | undefined,
+  quota: number | undefined,
+): number | null {
   if (balance === undefined || !quota || quota <= 0) return null;
   return Math.max(0, Math.min(100, Math.floor((balance / quota) * 100)));
 }

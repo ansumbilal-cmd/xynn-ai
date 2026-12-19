@@ -1,6 +1,8 @@
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
+import { useServerFn } from "@tanstack/react-start";
 import { ArrowUp, ChevronDown, FileText, Loader2, Lock, Mic, Plus, X } from "lucide-react";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
   Sheet,
@@ -12,7 +14,8 @@ import {
 } from "@/components/ui/sheet";
 import { MODELS, defaultMode, type ModeDef, type ModelDef, type RunKind } from "@/lib/catalog";
 import { GeminiVersionSheet } from "./GeminiVersionSheet";
-import { creditPercent, filterCommands, slashQuery } from "@/lib/run";
+import { listPlugins } from "@/lib/plugins.functions";
+import { creditPercent, filterCommands, slashQuery, type SlashCommand } from "@/lib/run";
 import { cn } from "@/lib/utils";
 import { BounceItem } from "./Bounce";
 
@@ -160,13 +163,44 @@ export function WorkspaceComposer(props: {
     ? value.trim().length > 0
     : !props.busy && !locked && !short && value.trim().length > 0;
   const percent = creditPercent(props.balance, Math.max(props.quota ?? 0, 100));
+  const listPluginsFn = useServerFn(listPlugins);
+  const { data: installedPlugins } = useQuery({
+    queryKey: ["plugins"],
+    queryFn: () => listPluginsFn(),
+    staleTime: 60_000,
+  });
+  // Skills switched on in Plugin Hub; picking one puts "/<skill> " in the box and the server applies that skill.
+  const pluginCommands = useMemo<SlashCommand[]>(() => {
+    if (!installedPlugins) return [];
+    const seen = new Set<string>();
+    return installedPlugins
+      .filter((p) => p.enabled && p.status === "installed")
+      .flatMap((p) =>
+        p.skills
+          .filter((s) => s.enabled)
+          .map((s) => ({
+            id: s.id,
+            label: s.name || `/${s.id}`,
+            hint: p.name,
+            badge: "SKILL",
+            insert: `/${s.id} `,
+          })),
+      )
+      .filter((c) => (seen.has(c.id) ? false : (seen.add(c.id), true)));
+  }, [installedPlugins]);
+
   const query = slashQuery(value);
-  const commands = query === null ? [] : filterCommands(query);
+  const commands = query === null ? [] : filterCommands(query, pluginCommands);
   const chosen = commands[Math.min(pick, commands.length - 1)];
 
-  function runCommand(id: string) {
-    onChange("");
+  function runCommand(c: SlashCommand) {
     setPick(0);
+    if (c.insert !== undefined) {
+      onChange(c.insert);
+      return;
+    }
+    const id = c.id;
+    onChange("");
     if (id === "build" || id === "chat" || id === "plan") props.onKind(id);
     else if (id === "file") fileInput.current?.click();
     else if (id === "mic") mic.toggle();
@@ -230,7 +264,7 @@ export function WorkspaceComposer(props: {
       className="shrink-0 border-t bg-card px-3 pb-3 pt-2"
       onSubmit={(e) => {
         e.preventDefault();
-        if (chosen) runCommand(chosen.id);
+        if (chosen) runCommand(chosen);
         else if (canSend) props.onSend();
       }}
     >
@@ -306,7 +340,7 @@ export function WorkspaceComposer(props: {
                 <li key={c.id} role="option" aria-selected={c.id === chosen?.id}>
                   <button
                     type="button"
-                    onClick={() => runCommand(c.id)}
+                    onClick={() => runCommand(c)}
                     className={cn(
                       "grid w-full grid-cols-[auto_minmax(0,1fr)] items-baseline gap-2 rounded-lg px-2 py-1.5 text-left",
                       c.id === chosen?.id && "bg-secondary",
@@ -314,6 +348,11 @@ export function WorkspaceComposer(props: {
                   >
                     <span className="font-mono text-xs text-primary">/{c.id}</span>
                     <span className="min-w-0 truncate text-xs">
+                      {c.badge ? (
+                        <span className="mr-1 rounded-full bg-primary/15 px-1.5 py-px align-middle font-mono text-[9px] font-semibold text-primary">
+                          {c.badge}
+                        </span>
+                      ) : null}
                       <span className="font-medium">{c.label}</span>{" "}
                       <span className="text-muted-foreground">· {c.hint}</span>
                     </span>
@@ -374,7 +413,7 @@ export function WorkspaceComposer(props: {
                   );
                 } else if (e.key === "Enter" && chosen) {
                   e.preventDefault();
-                  runCommand(chosen.id);
+                  runCommand(chosen);
                 } else if (e.key === "Escape") onChange("");
                 return;
               }

@@ -446,13 +446,15 @@ function PluginCard({
               {p.skills.map((s) => (
                 <li key={s.id} className="flex items-start gap-3">
                   <div className="min-w-0 flex-1">
-                    <p className="font-mono text-xs font-semibold">/{s.id}</p>
+                    <p className="flex items-center gap-1.5 font-mono text-xs font-semibold">
+                      /{s.id}
+                      {p.enabled && s.enabled && (
+                        <span className="inline-flex items-center gap-0.5 rounded-full bg-emerald-500/15 px-1.5 py-px font-sans text-[10px] font-medium text-emerald-500">
+                          <CheckCircle2 className="size-3" /> Aktif
+                        </span>
+                      )}
+                    </p>
                     <p className="line-clamp-2 text-xs text-muted-foreground">{s.description}</p>
-                    {s.localScripts.length > 0 && (
-                      <p className="mt-0.5 text-[11px] text-amber-400">
-                        Skrip lokal tidak dijalankan: {s.localScripts.slice(0, 3).join(", ")}
-                      </p>
-                    )}
                   </div>
                   <Switch
                     checked={s.enabled}
@@ -464,13 +466,23 @@ function PluginCard({
             </Group>
           )}
           {p.tools.length > 0 && (
-            <Group title="Kode yang bisa dijalankan — butuh runner terisolasi (belum tersedia)">
-              {p.tools.slice(0, 12).map((t) => (
-                <li key={t.id} className="font-mono text-xs text-muted-foreground">
-                  {t.path} <span className="opacity-60">({t.runtime})</span>
-                </li>
-              ))}
-            </Group>
+            <details className="group rounded-lg border border-dashed px-3 py-2">
+              <summary className="flex cursor-pointer list-none items-center gap-1.5 text-xs text-muted-foreground">
+                <ChevronDown className="size-3.5 transition-transform group-open:rotate-180" />
+                {p.tools.length} file skrip bawaan plugin (opsional)
+              </summary>
+              <p className="mt-2 text-[11px] text-muted-foreground">
+                Skill di atas sudah aktif lewat SKILL.md. Skrip ini dibuat untuk runner lokal; XYNN
+                membuat ulang hasilnya langsung di preview, jadi tidak perlu dijalankan.
+              </p>
+              <ul className="mt-2 space-y-1">
+                {p.tools.slice(0, 12).map((t) => (
+                  <li key={t.id} className="font-mono text-[11px] text-muted-foreground/80">
+                    {t.path} <span className="opacity-60">({t.runtime})</span>
+                  </li>
+                ))}
+              </ul>
+            </details>
           )}
           {p.services.length > 0 && (
             <Group title="Layanan eksternal">
