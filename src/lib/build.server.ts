@@ -239,7 +239,8 @@ interface Usage {
   output: number;
 }
 
-async function callModel(
+/** One model call (any provider) with the Gemini router; shared by builds and the 3D Story Studio. */
+export async function callModel(
   model: ModelDef,
   route: RouteState,
   effort: Effort | null,
