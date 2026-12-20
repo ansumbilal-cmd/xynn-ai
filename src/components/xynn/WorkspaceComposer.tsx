@@ -29,6 +29,7 @@ import { audioAttachment, isAudioFile } from "@/lib/audio-attachment";
 import { creditPercent, filterCommands, slashQuery, type SlashCommand } from "@/lib/run";
 import { cn } from "@/lib/utils";
 import { BounceItem } from "./Bounce";
+import { MemoryPanel } from "./MemoryPanel";
 
 export interface Attachment {
   name: string;
@@ -133,6 +134,8 @@ async function toJpeg(file: File): Promise<string> {
 }
 
 export function WorkspaceComposer(props: {
+  /** For /mem and /mem-clear (the project's long-term memory). */
+  projectId: string;
   value: string;
   onChange: (v: string) => void;
   kind: RunKind;
@@ -163,6 +166,8 @@ export function WorkspaceComposer(props: {
   const [versionsOpen, setVersionsOpen] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const [pick, setPick] = useState(0);
+  /** /mem shows the memory list; /mem-clear opens it on the reset question. */
+  const [memory, setMemory] = useState<null | "list" | "clear">(null);
   const mic = useDictation((said) => onChange(value ? `${value} ${said}` : said));
   const command = props.isCommand === true;
   const cost = command
@@ -219,6 +224,8 @@ export function WorkspaceComposer(props: {
     else if (id === "mic") mic.toggle();
     else if (id === "preview" || id === "changes") props.onTab(id);
     else if (id === "kode") props.onTab("code");
+    else if (id === "mem") setMemory("list");
+    else if (id === "mem-clear") setMemory("clear");
     else if (id === "perbaiki") {
       props.onKind("build");
       onChange("Perbaiki masalah ini: ");
@@ -347,6 +354,14 @@ export function WorkspaceComposer(props: {
         ) : null}
 
         <div className="rounded-2xl border bg-background p-2 shadow-float focus-within:border-primary">
+          {memory ? (
+            <MemoryPanel
+              key={`${props.projectId}-${memory}`}
+              projectId={props.projectId}
+              confirmClear={memory === "clear"}
+              onClose={() => setMemory(null)}
+            />
+          ) : null}
           {commands.length ? (
             <ul
               role="listbox"

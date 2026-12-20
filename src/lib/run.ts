@@ -58,6 +58,8 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { id: "kode", label: "Buka Kode", hint: "Lihat dan edit file" },
   { id: "perbaiki", label: "Perbaiki masalah", hint: "Mulai pesan perbaikan" },
   { id: "jelaskan", label: "Jelaskan proyek ini", hint: "Tanya di mode Chat" },
+  { id: "mem", label: "Memori proyek", hint: "Lihat memori aktif AI (gratis)" },
+  { id: "mem-clear", label: "Reset memori proyek", hint: "Hapus memori, mulai konteks dari nol" },
 ];
 
 /** The text typed after "/" while the message is still only a command, otherwise null. */
