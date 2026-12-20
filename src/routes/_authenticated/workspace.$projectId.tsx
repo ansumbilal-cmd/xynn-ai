@@ -10,6 +10,7 @@ import {
   RotateCw,
   Save,
   Trash2,
+  TriangleAlert,
 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -433,7 +434,7 @@ function Workspace() {
             tab === "chat" ? "flex" : "hidden",
           )}
         >
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3">
+          <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
             {count === 0 && !busy ? (
               <p className="mx-auto mt-10 max-w-xs text-center text-sm text-muted-foreground">
                 Belum ada percakapan. Tulis yang ingin dibuat di bawah, lalu kirim.
@@ -445,15 +446,18 @@ function Workspace() {
               const reviewed =
                 b && b.kind === "build" && (b.status === "done" || b.status === "done_with_issues");
               return (
-                <div key={m.id} className="space-y-2">
-                  <div
-                    className={cn(
-                      "max-w-[92%] rounded-2xl rounded-bl-md border bg-card px-3.5 py-2.5 text-sm leading-relaxed",
-                      m.status === "error" && "border-destructive/50 text-destructive",
-                    )}
-                  >
-                    <MarkdownText text={m.content} />
-                  </div>
+                <div key={m.id} className="space-y-3">
+                  {m.status === "error" ? (
+                    <p className="flex items-start gap-2 py-1 text-sm leading-relaxed text-destructive">
+                      <TriangleAlert className="mt-0.5 size-4 shrink-0" />
+                      <span className="min-w-0 break-words">{m.content}</span>
+                    </p>
+                  ) : (
+                    <MarkdownText
+                      text={m.content}
+                      className="px-0.5 font-serif leading-relaxed [&_li]:text-[0.975rem] [&_li]:leading-relaxed [&_p]:text-[0.975rem] [&_p]:leading-relaxed text-foreground"
+                    />
+                  )}
                   {reviewed ? (
                     <ReviewCard
                       info={{
