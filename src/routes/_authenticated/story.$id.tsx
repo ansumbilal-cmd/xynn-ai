@@ -7,6 +7,7 @@ import {
   Copy,
   Download,
   Loader2,
+  AudioLines,
   Mic,
   Pause,
   Play,
@@ -20,6 +21,14 @@ import {
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Slider } from "@/components/ui/slider";
 import { Switch } from "@/components/ui/switch";
@@ -39,6 +48,7 @@ import {
 import { useStoryPlayer } from "@/components/story/useStoryPlayer";
 import type { ModelId } from "@/lib/catalog";
 import { regenerateSceneFn } from "@/lib/story.functions";
+import { sliceAudioBySilence } from "@/lib/story/audio-slicer";
 import { storyDb } from "@/lib/story/db";
 import {
   ACTIONS,
@@ -188,16 +198,16 @@ function Studio({ initial, userId }: { initial: StoryProject; userId: string }) 
     patch({ scenes: project.scenes.filter((_, k) => k !== i) });
     setSel(Math.max(0, i - 1));
   }
-  function addScene() {
-    const last = project.scenes[project.scenes.length - 1];
-    const s: Scene = {
+  function newScene(scenes: Scene[], duration = 5): Scene {
+    const last = scenes[scenes.length - 1];
+    return {
       id: uid("sc_"),
-      title: `Adegan ${project.scenes.length + 1}`,
+      title: `Adegan ${scenes.length + 1}`,
       environment: last
         ? { ...last.environment, props: [...last.environment.props] }
         : { kind: "village", description: "", time: "day", weather: "clear", props: [] },
       camera: "dolly-in",
-      duration: 5,
+      duration,
       actors: cast[0]
         ? [
             {
@@ -212,8 +222,47 @@ function Studio({ initial, userId }: { initial: StoryProject; userId: string }) 
       lines: [{ speaker: "narrator", text: "" }],
       sfx: [],
     };
-    patch({ scenes: [...project.scenes, s] });
+  }
+  function addScene() {
+    patch({ scenes: [...project.scenes, newScene(project.scenes)] });
     setSel(project.scenes.length);
+  }
+  /** Smart Audio Slicer: one long narration becomes one voice clip per scene, scenes added as needed. */
+  async function importNarration(file: File, minSilenceMs: number): Promise<number> {
+    engine.pause();
+    const parts = await sliceAudioBySilence(file, { minSilenceMs });
+    const stamp = Date.now();
+    const base = file.name.replace(/\.[^.]+$/, "").slice(0, 40) || "narasi";
+    const keys: string[] = [];
+    for (const [i, seg] of parts.entries()) {
+      const key = `voice_split_${stamp}_${i}`;
+      await storyDb.putAsset(userId, {
+        key,
+        name: `Voice Scene ${i + 1} · ${base}`,
+        type: "audio/wav",
+        blob: seg.blob,
+        createdAt: Date.now(),
+      });
+      keys.push(key);
+    }
+    const scenes = [...project.scenes];
+    const replaced: string[] = [];
+    parts.forEach((seg, i) => {
+      const duration = Math.max(3, Math.ceil(seg.duration));
+      const voiceKey = keys[i]!;
+      if (i < scenes.length) {
+        const old = scenes[i]!.voiceKey;
+        if (old) replaced.push(old);
+        scenes[i] = { ...scenes[i]!, voiceKey, duration };
+      } else {
+        scenes.push({ ...newScene(scenes, duration), voiceKey });
+      }
+    });
+    patch({ scenes });
+    for (const k of replaced) void storyDb.deleteAsset(userId, k);
+    setSel(0);
+    engine.seek(0);
+    return parts.length;
   }
 
   const size = outputSize(project.aspect, project.resolution);
@@ -287,9 +336,16 @@ function Studio({ initial, userId }: { initial: StoryProject; userId: string }) 
             <div className="rounded-2xl border bg-card p-3">
               <div className="flex items-center justify-between">
                 <p className="text-sm font-semibold">Timeline · {project.scenes.length} adegan</p>
-                <Button size="sm" variant="outline" onClick={addScene}>
-                  <Plus /> Adegan
-                </Button>
+                <div className="flex flex-wrap justify-end gap-2">
+                  <NarrationImport
+                    sceneCount={project.scenes.length}
+                    voicedCount={project.scenes.filter((s) => s.voiceKey).length}
+                    onImport={importNarration}
+                  />
+                  <Button size="sm" variant="outline" onClick={addScene}>
+                    <Plus /> Adegan
+                  </Button>
+                </div>
               </div>
               <div className="mt-3 flex gap-2 overflow-x-auto pb-2">
                 {project.scenes.map((s, i) => (
@@ -467,7 +523,7 @@ function SceneInspector(props: {
           <Slider
             value={[scene.duration]}
             min={2}
-            max={15}
+            max={Math.max(15, Math.ceil(scene.duration))}
             step={0.5}
             onValueChange={([v]) => onChange({ duration: v ?? 5 })}
           />
@@ -721,6 +777,101 @@ function SceneInspector(props: {
         </Button>
       </Section>
     </aside>
+  );
+}
+
+function NarrationImport({
+  sceneCount,
+  voicedCount,
+  onImport,
+}: {
+  sceneCount: number;
+  voicedCount: number;
+  onImport: (file: File, minSilenceMs: number) => Promise<number>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [gap, setGap] = useState(500);
+  const [error, setError] = useState<string | null>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+  async function run(file: File) {
+    setBusy(true);
+    setError(null);
+    try {
+      const n = await onImport(file, gap);
+      toast.success(
+        `Berhasil memotong ${n} bagian narasi dan mencocokkannya ke storyboard adegan!`,
+      );
+      setOpen(false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Audio gagal dipotong.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <>
+      <Button size="sm" variant="outline" onClick={() => setOpen(true)}>
+        <AudioLines /> Import Narasi Panjang (Auto-Split)
+      </Button>
+      <Dialog open={open} onOpenChange={(o) => !busy && setOpen(o)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>🎙️ Import narasi panjang</DialogTitle>
+            <DialogDescription>
+              Unggah satu rekaman narasi atau percakapan. Xynn memotongnya di setiap jeda hening,
+              lalu memasang potongan ke Adegan 1, 2, 3, dan seterusnya. Durasi adegan ikut
+              menyesuaikan, dan adegan baru dibuat kalau potongannya lebih banyak. Semua diproses di
+              browser ini.
+            </DialogDescription>
+          </DialogHeader>
+          {busy ? (
+            <div className="flex items-center gap-3 rounded-xl border p-4 text-sm">
+              <Loader2 className="size-5 shrink-0 animate-spin text-primary" />
+              Menganalisis gelombang suara & memotong jeda percakapan...
+            </div>
+          ) : (
+            <div className="grid gap-3">
+              <Field label={`Jeda minimal untuk memotong: ${(gap / 1000).toFixed(1)} detik`}>
+                <Slider
+                  value={[gap]}
+                  min={300}
+                  max={1500}
+                  step={50}
+                  onValueChange={([v]) => setGap(v ?? 500)}
+                />
+              </Field>
+              <p className="text-xs text-muted-foreground">
+                Terlalu banyak potongan? Naikkan jedanya. Terlalu sedikit? Turunkan.
+              </p>
+              {voicedCount ? (
+                <p className="text-xs text-amber-500">
+                  {voicedCount} dari {sceneCount} adegan sudah punya suara. Suara adegan yang
+                  mendapat potongan baru akan diganti.
+                </p>
+              ) : null}
+              {error ? <p className="text-xs text-destructive">{error}</p> : null}
+            </div>
+          )}
+          <DialogFooter>
+            <Button onClick={() => fileRef.current?.click()} disabled={busy}>
+              <Upload /> Pilih file audio
+            </Button>
+          </DialogFooter>
+          <input
+            ref={fileRef}
+            type="file"
+            accept="audio/mp3,audio/mpeg,audio/wav,audio/x-wav,audio/m4a,audio/x-m4a,audio/mp4,audio/aac,audio/*"
+            hidden
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              e.target.value = "";
+              if (f) void run(f);
+            }}
+          />
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 

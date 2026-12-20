@@ -1,7 +1,17 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { useServerFn } from "@tanstack/react-start";
-import { ArrowUp, ChevronDown, FileText, Loader2, Lock, Mic, Plus, X } from "lucide-react";
+import {
+  ArrowUp,
+  AudioLines,
+  ChevronDown,
+  FileText,
+  Loader2,
+  Lock,
+  Mic,
+  Plus,
+  X,
+} from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import {
@@ -15,6 +25,7 @@ import {
 import { MODELS, defaultMode, type ModeDef, type ModelDef, type RunKind } from "@/lib/catalog";
 import { GeminiVersionSheet } from "./GeminiVersionSheet";
 import { listPlugins } from "@/lib/plugins.functions";
+import { audioAttachment, isAudioFile } from "@/lib/audio-attachment";
 import { creditPercent, filterCommands, slashQuery, type SlashCommand } from "@/lib/run";
 import { cn } from "@/lib/utils";
 import { BounceItem } from "./Bounce";
@@ -24,6 +35,8 @@ export interface Attachment {
   content: string;
   /** Set for a photo: a JPEG data URL the AI looks at. */
   image?: string;
+  /** Set for an audio file: its length in seconds (the AI gets its name and length, not the sound). */
+  audio?: number;
 }
 
 const KINDS: { id: RunKind; label: string; hint: string }[] = [
@@ -238,8 +251,12 @@ export function WorkspaceComposer(props: {
         }
         continue;
       }
-      if (f.type.startsWith("video/") || f.type.startsWith("audio/")) {
-        toast.error(`${f.name}: video dan audio belum bisa dibaca AI di sini.`);
+      if (isAudioFile(f)) {
+        next.push(await audioAttachment(f, name));
+        continue;
+      }
+      if (f.type.startsWith("video/")) {
+        toast.error(`${f.name}: video belum bisa dibaca AI di sini.`);
         continue;
       }
       const text = await f.text();
@@ -378,10 +395,21 @@ export function WorkspaceComposer(props: {
                       alt=""
                       className="size-6 shrink-0 rounded-full object-cover"
                     />
+                  ) : a.audio !== undefined ? (
+                    <span className="grid size-6 shrink-0 place-items-center rounded-full bg-primary/15 text-primary">
+                      <AudioLines className="size-3.5" />
+                    </span>
                   ) : (
                     <FileText className="ml-1 size-3.5 shrink-0" />
                   )}
-                  <span className="truncate">{a.name}</span>
+                  <span className="truncate">
+                    {a.audio !== undefined ? `🎵 Audio: ${a.name}` : a.name}
+                  </span>
+                  {a.audio ? (
+                    <span className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                      {a.audio} detik
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     aria-label={`Lepas ${a.name}`}

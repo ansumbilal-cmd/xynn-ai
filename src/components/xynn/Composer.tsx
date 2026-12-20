@@ -1,7 +1,7 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { motion } from "motion/react";
-import { ArrowRight, Coins, ImageIcon, Loader2, Mic, Plus, X } from "lucide-react";
+import { ArrowRight, AudioLines, Coins, ImageIcon, Loader2, Mic, Plus, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { cn } from "@/lib/utils";
 import { activeLabel, previewGemini, versionCost } from "@/lib/gemini-versions";
 import { useAccess, useCredits, useModelState } from "./data";
 import { GeminiVersionSheet } from "./GeminiVersionSheet";
+import { audioAttachment, isAudioFile } from "@/lib/audio-attachment";
 import { ModeSelector, ModelSelector, ToolSelector } from "./selectors";
 
 export const IDEA_KEY = "xynn:idea";
@@ -39,6 +40,8 @@ export interface StudioAttachment {
   name: string;
   content: string;
   image?: string;
+  /** Audio length in seconds, for an attached audio file. */
+  audio?: number;
 }
 
 async function toJpeg(file: File): Promise<string> {
@@ -174,6 +177,10 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
       } catch {
         toast.error("Foto tidak bisa diproses.");
       }
+    } else if (isAudioFile(f)) {
+      const att = await audioAttachment(f, f.name.replace(/[=\n]/g, " ").slice(0, 40));
+      setAttachments((prev) => [...prev, att]);
+      toast.success(`Audio ${f.name} berhasil dilampirkan.`);
     } else {
       const text = await f.text();
       if (text.includes("\u0000")) {
@@ -288,10 +295,19 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
                 >
                   {att.image ? (
                     <img src={att.image} alt={att.name} className="size-5 rounded object-cover" />
+                  ) : att.audio !== undefined ? (
+                    <AudioLines className="size-3.5 text-primary" />
                   ) : (
                     <ImageIcon className="size-3.5 text-muted-foreground" />
                   )}
-                  <span className="max-w-28 truncate font-medium">{att.name}</span>
+                  <span className="max-w-28 truncate font-medium">
+                    {att.audio !== undefined ? `🎵 ${att.name}` : att.name}
+                  </span>
+                  {att.audio ? (
+                    <span className="font-mono text-[10px] text-muted-foreground">
+                      {att.audio} detik
+                    </span>
+                  ) : null}
                   <button
                     type="button"
                     onClick={() => removeAttachment(i)}
@@ -310,7 +326,7 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
                 ref={fileInput}
                 type="file"
                 hidden
-                accept="image/*,.txt,.md,.html,.css,.js,.ts,.json,.csv"
+                accept="image/*,audio/mpeg,audio/wav,audio/m4a,audio/*,.mp3,.wav,.m4a,.txt,.md,.html,.css,.js,.ts,.json,.csv"
                 onChange={(e) => void handleFile(e.target.files)}
               />
               <button
