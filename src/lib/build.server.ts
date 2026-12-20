@@ -44,6 +44,8 @@ import {
 } from "./model-prefs.server";
 import { splitAttachments } from "./run";
 import { pluginPromptFor } from "./plugins.server";
+import { extractAndSaveMemory, loadProjectMemories } from "./memory.server";
+import { runInBackground } from "./background.server";
 
 type Emit = (event: BuildEvent) => void;
 type Effort = "low" | "medium" | "high";
@@ -514,10 +516,10 @@ ${userSkill}
 ${FORMAT_RULES}`;
 }
 
-function talkPrompt(tool: ToolDef, kind: "chat" | "plan", plugins = ""): string {
+function talkPrompt(tool: ToolDef, kind: "chat" | "plan", plugins = "", memories = ""): string {
   const base = `=== XYNN AI MASTER VAULT V3.8 ORCHESTRATOR ===
 You are the Master Orchestrator and Consultation Specialist of XYNN AI Studio for the tool "${tool.name}".
-Answer in the language of the user's message. You can inspect project files and previous conversation.
+Answer in the language of the user's message. You can inspect project files and previous conversation.${memories ? "\nThe request includes recalled project memories from earlier sessions: keep your advice consistent with them unless the user now asks otherwise." : ""}
 You cannot change files in this mode: do not output file blocks.${plugins ? `\n${plugins}` : ""}`;
 
   if (kind === "plan") {
@@ -539,6 +541,8 @@ function userPrompt(
   files: BuildFile[],
   plan: string | null,
   history: string,
+  /** Recalled project memories (memory.server.ts), already short; "" when there are none. */
+  memories = "",
 ): string {
   const parts: string[] = [];
   if (files.length > 0) {
@@ -548,6 +552,10 @@ function userPrompt(
       "Apply the request below to this project. Return only files you create or change, complete.",
     );
   }
+  if (memories)
+    parts.push(
+      `${memories}\nThese were decided in earlier sessions of this project. Keep following them unless the request below changes them.`,
+    );
   if (history) parts.push(`Conversation so far (oldest first):\n${history}`);
   if (plan) parts.push(`Follow this plan:\n${plan}`);
   parts.push(`Request:\n${prompt}`);
@@ -1013,6 +1021,18 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     .reverse()
     .map((m) => `${m.role === "user" ? "User" : "Assistant"}: ${m.content.slice(0, 1500)}`)
     .join("\n");
+  // Long-term memory: short notes kept from earlier sessions of this project (preferences, architecture, fixes).
+  const memories = await loadProjectMemories(project.id, input.userId);
+  if (memories)
+    send({
+      type: "log",
+      text: `${memories.split("\n").length - 1} memori proyek diingat dari sesi sebelumnya.`,
+    });
+  /** After the turn is saved: keep one short memory if it decided something lasting. Never delays the reply. */
+  const remember = (reply: string) =>
+    runInBackground("memory", () =>
+      extractAndSaveMemory(input.userId, project.id, typedText(input.prompt), reply, input.kind),
+    );
 
   const { data: buildRow } = await supabaseAdmin
     .from("builds")
@@ -1111,8 +1131,8 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
           model,
           route!,
           input.kind === "plan" ? "medium" : "low",
-          talkPrompt(tool, input.kind, plugins.section),
-          userPrompt(input.prompt, files, null, history),
+          talkPrompt(tool, input.kind, plugins.section, memories),
+          userPrompt(input.prompt, files, null, history, memories),
           usage,
           onDelta(input.kind),
           input.images,
@@ -1148,6 +1168,7 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
         tokensOut: usage.output,
       });
       await finish("done", text.slice(0, 400), []);
+      remember(text);
       return;
     }
 
@@ -1178,7 +1199,7 @@ Deconstruct the user's request into an actionable engineering blueprint:
 5. Verification & Export (60 FPS test, replay/download capability if media).
 Plain text only, concise numbered steps (max 8 steps). No code.`,
 
-        userPrompt(input.prompt, files, null, history),
+        userPrompt(input.prompt, files, null, history, memories),
         usage,
         onDelta("arsitektur & rencana"),
       );
@@ -1209,7 +1230,7 @@ Plain text only, concise numbered steps (max 8 steps). No code.`,
       effort,
       systemPrompt(tool, files.length === 0, input.prompt, plugins.section),
       // The vault is already in the system prompt; send it once.
-      userPrompt(splitVault(input.prompt).request, files, plan, history),
+      userPrompt(splitVault(input.prompt).request, files, plan, history, memories),
       usage,
       (c) => {
         if (first) {
@@ -1412,6 +1433,18 @@ ${FORMAT_RULES}`,
       .update({ status: "ready", prompt: input.prompt })
       .eq("id", project.id);
     await finish(issues.length ? "done_with_issues" : "done", summary, changes);
+    remember(
+      [
+        headline,
+        summary,
+        `Files: ${lean.map((c) => `${c.path} (${c.status})`).join(", ")}`,
+        plan ? `Plan:\n${plan.slice(0, 1200)}` : "",
+        reviewNote.trim(),
+        issues.length ? `Open issues: ${issues.join(" ")}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n"),
+    );
   } catch (error) {
     await fail({ type: "stage", id: "processing", status: "error" }, safeMessage(error));
   }

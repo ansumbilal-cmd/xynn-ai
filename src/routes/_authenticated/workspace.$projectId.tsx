@@ -555,6 +555,7 @@ function Workspace() {
           )}
 
           <WorkspaceComposer
+            projectId={projectId}
             value={prompt}
             onChange={setPrompt}
             kind={kind}
