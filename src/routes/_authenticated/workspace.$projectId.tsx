@@ -18,6 +18,7 @@ import { Button } from "@/components/ui/button";
 import { autostartKey } from "@/components/xynn/Composer";
 import { PublishSheet } from "@/components/xynn/PublishSheet";
 import { ChangeList, LiveCard, ReviewCard } from "@/components/xynn/RunCard";
+import { RobotMascot } from "@/components/xynn/RobotMascot";
 import { UsageSheet } from "@/components/xynn/UsageSheet";
 import { WorkspaceComposer, type Attachment } from "@/components/xynn/WorkspaceComposer";
 import { MODEL_STATE_KEY, useAccess, useCredits, useModelState } from "@/components/xynn/data";
@@ -436,9 +437,12 @@ function Workspace() {
         >
           <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
             {count === 0 && !busy ? (
-              <p className="mx-auto mt-10 max-w-xs text-center text-sm text-muted-foreground">
-                Belum ada percakapan. Tulis yang ingin dibuat di bawah, lalu kirim.
-              </p>
+              <div className="mx-auto mt-10 flex max-w-xs flex-col items-center gap-3 text-center">
+                <RobotMascot mood="playing" size={96} />
+                <p className="text-sm text-muted-foreground">
+                  Belum ada percakapan. Tulis yang ingin dibuat di bawah, lalu kirim.
+                </p>
+              </div>
             ) : null}
             {(messages.data ?? []).map((m) => {
               const b = m.build_id ? byId.get(m.build_id) : undefined;
@@ -449,6 +453,7 @@ function Workspace() {
                 <div key={m.id} className="space-y-3">
                   {m.status === "error" ? (
                     <p className="flex items-start gap-2 py-1 text-sm leading-relaxed text-destructive">
+                      <RobotMascot mood="sad" size={48} />
                       <TriangleAlert className="mt-0.5 size-4 shrink-0" />
                       <span className="min-w-0 break-words">{m.content}</span>
                     </p>

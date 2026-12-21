@@ -19,6 +19,7 @@ import { lineDiff } from "@/lib/diff";
 import { MarkdownText } from "@/lib/MarkdownText";
 import type { RunView } from "@/lib/run";
 import { cn } from "@/lib/utils";
+import { RobotMascot, type RobotMood } from "./RobotMascot";
 
 const KIND_LABEL: Record<RunKind, string> = {
   build: "membangun",
@@ -236,6 +237,15 @@ export function LiveCard({
     : `Sedang ${KIND_LABEL[kind]}`;
   // A chat or plan reply streams as readable text; a build streams code, which stays behind the toggle.
   const prose = kind !== "build" && text.trim().length > 0;
+  // The robot shows what the AI is doing: laptop for builds, a book for plans, talking for chat.
+  const mood: RobotMood =
+    kind === "build"
+      ? "building"
+      : kind === "plan"
+        ? "writing"
+        : text.trim().length > 0
+          ? "talking"
+          : "playing";
   return (
     <motion.div
       initial={{ opacity: 0, y: 6 }}
@@ -243,6 +253,13 @@ export function LiveCard({
       className="space-y-3"
       aria-live="polite"
     >
+      <div className="flex items-center gap-3">
+        <RobotMascot mood={mood} size={64} />
+        <p className="min-w-0 text-sm font-semibold">
+          XYNN AI sedang {KIND_LABEL[kind]}
+          <span className="block truncate text-xs font-normal text-muted-foreground">{doing}</span>
+        </p>
+      </div>
       <StepList view={view} filesActive={view.stages.files?.status === "active"} />
       {prose ? (
         <MarkdownText
@@ -318,6 +335,12 @@ export function ReviewCard({
   const made = info.changes.filter((c) => c.status === "new").length;
   return (
     <div className="space-y-2.5">
+      <div className="flex items-center gap-3">
+        <RobotMascot mood={info.issues ? "sad" : "excited"} size={56} />
+        <p className="text-sm font-semibold">
+          {info.issues ? "Yah… ada yang perlu dicek" : "Yeay, selesai!"}
+        </p>
+      </div>
       <button
         type="button"
         onClick={() => setOpen((o) => !o)}
