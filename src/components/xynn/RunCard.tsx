@@ -211,6 +211,32 @@ function rowTone(r: StepRow) {
 }
 
 /** A run in progress, shown like the AI talking: its steps, what it is writing, and a running timer. */
+/** Lunexa 2.2: the four pipeline steps, [1/4] to [4/4], as they arrive. */
+export function LunexaSteps({ view, live = false }: { view: RunView; live?: boolean }) {
+  if (!view.lunexa?.length) return null;
+  const last = Math.max(...view.lunexa.map((r) => r.step));
+  return (
+    <ol className="space-y-1 rounded-xl border bg-secondary/40 p-2.5 font-mono text-xs" aria-label="Langkah Lunexa 2.2">
+      {view.lunexa
+        .slice()
+        .sort((a, b) => a.step - b.step)
+        .map((r) => (
+          <li key={r.step} className="flex items-start gap-2">
+            {live && r.step === last && !r.detail ? (
+              <WorkingDots />
+            ) : (
+              <Check className="mt-0.5 size-3.5 shrink-0 text-success" />
+            )}
+            <span className="min-w-0">
+              {r.text}
+              {r.detail ? <span className="block text-muted-foreground">{r.detail}</span> : null}
+            </span>
+          </li>
+        ))}
+    </ol>
+  );
+}
+
 export function LiveCard({
   kind,
   view,
@@ -261,6 +287,7 @@ export function LiveCard({
         </p>
       </div>
       <StepList view={view} filesActive={view.stages.files?.status === "active"} />
+      <LunexaSteps view={view} live />
       {prose ? (
         <MarkdownText
           text={text}
@@ -365,6 +392,7 @@ export function ReviewCard({
       {open ? (
         <div className="space-y-2">
           {info.view ? <StepList view={info.view} /> : null}
+          {info.view ? <LunexaSteps view={info.view} /> : null}
           <p className="font-mono text-xs text-muted-foreground">
             {info.credits} kredit · {info.tokensIn.toLocaleString("id-ID")} token masuk ·{" "}
             {info.tokensOut.toLocaleString("id-ID")} token keluar

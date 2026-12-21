@@ -1,6 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
+import { MODEL_IDS } from "./catalog";
 
 async function guard<T>(fn: () => Promise<T>): Promise<T> {
   const { StoryError } = await import("./story.server");
@@ -13,7 +14,7 @@ async function guard<T>(fn: () => Promise<T>): Promise<T> {
   }
 }
 
-const ModelId = z.enum(["astra", "gemini", "sonnet", "opus"]);
+const ModelId = z.enum(MODEL_IDS);
 
 export const storyModelsFn = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])

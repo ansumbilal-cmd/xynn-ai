@@ -6,16 +6,24 @@ export interface RunView {
   stages: Partial<Record<StageId, StageState>>;
   files: string[];
   logs: string[];
+  /** Lunexa pipeline steps, latest text per step (1-4). */
+  lunexa: { step: number; text: string; detail?: string }[];
 }
 
 /** Fold the events of one run, live or read back from its saved row, into what the screen shows. */
 export function reduceEvents(events: BuildEvent[]): RunView {
-  const view: RunView = { stages: {}, files: [], logs: [] };
+  const view: RunView = { stages: {}, files: [], logs: [], lunexa: [] };
   for (const e of events) {
     if (e.type === "stage")
       view.stages[e.id] = { status: e.status, ...(e.detail ? { detail: e.detail } : {}) };
     else if (e.type === "file" && !view.files.includes(e.path)) view.files.push(e.path);
     else if (e.type === "log") view.logs.push(e.text);
+    else if (e.type === "lunexa") {
+      const row = { step: e.step, text: e.text, ...(e.detail ? { detail: e.detail } : {}) };
+      const i = view.lunexa.findIndex((r) => r.step === e.step);
+      if (i >= 0) view.lunexa[i] = row;
+      else view.lunexa.push(row);
+    }
   }
   return view;
 }

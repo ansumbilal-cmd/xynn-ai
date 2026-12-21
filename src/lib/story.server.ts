@@ -3,7 +3,7 @@
 // AI Models page decide, exactly like a build.
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { getModel, MODELS, type ModelId } from "./catalog";
-import { callModel, chatCost, modelAllowed, resolveAccess } from "./build.server";
+import { callModel, chatCost, lunexaRoute, modelAllowed, resolveAccess } from "./build.server";
 import { resolveGemini } from "./gemini-versions";
 import { newRoute, summarizeRoute } from "./model-registry";
 import { availabilityContext, readModelPrefs, selectableFn } from "./model-prefs.server";
@@ -101,7 +101,7 @@ async function run(
 
   // The shared plugin engine: the same installed plugins reach whichever model runs.
   const plugins = await pluginPromptFor(userId, request);
-  const route = newRoute(slug, () => {}, allowFallback);
+  const route = model.id === "lunexa" ? lunexaRoute(() => {}) : newRoute(slug, () => {}, allowFallback);
   const usage = { input: 0, output: 0 };
   try {
     const text = await callModel(

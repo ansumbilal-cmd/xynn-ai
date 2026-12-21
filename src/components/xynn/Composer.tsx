@@ -15,6 +15,10 @@ import { activeLabel, previewGemini, versionCost } from "@/lib/gemini-versions";
 import { useAccess, useCredits, useModelState } from "./data";
 import { GeminiVersionSheet } from "./GeminiVersionSheet";
 import { audioAttachment, isAudioFile } from "@/lib/audio-attachment";
+import { narrationText, type NarrationSegment } from "@/lib/lunexa";
+import { saveNarration } from "@/lib/narration-store";
+import { sliceAudioBySilence } from "@/lib/story/audio-slicer";
+import { useMe } from "./data";
 import { ModeSelector, ModelSelector, ToolSelector } from "./selectors";
 
 export const IDEA_KEY = "xynn:idea";
@@ -98,6 +102,8 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
   const [attachments, setAttachments] = useState<StudioAttachment[]>([]);
   const rec = useRef<Recognizer | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const userId = useMe().data?.id ?? null;
+  const narration = useRef<{ name: string; type: string; blob: Blob; segments: NarrationSegment[] } | null>(null);
 
   const credits = useCredits();
   const access = useAccess();
@@ -178,9 +184,24 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
         toast.error("Foto tidak bisa diproses.");
       }
     } else if (isAudioFile(f)) {
-      const att = await audioAttachment(f, f.name.replace(/[=\n]/g, " ").slice(0, 40));
+      const name = f.name.replace(/[=\n]/g, " ").slice(0, 40);
+      const att = await audioAttachment(f, name);
+      // Lunexa: slice at pauses >= 500 ms in the browser; the MP3 itself stays on this device.
+      try {
+        const parts = await sliceAudioBySilence(f, { minSilenceMs: 500 });
+        const segments: NarrationSegment[] = parts.map((p) => ({
+          index: p.index,
+          start: p.startTime,
+          end: p.endTime,
+          duration: p.duration,
+        }));
+        att.content += `\n${narrationText(name, att.audio || (parts.at(-1)?.endTime ?? 0), segments)}`;
+        narration.current = { name, type: f.type || "audio/mpeg", blob: f, segments };
+        toast.success(`Audio ${f.name} dilampirkan dan dipotong jadi ${segments.length} bagian.`);
+      } catch {
+        toast.success(`Audio ${f.name} berhasil dilampirkan.`);
+      }
       setAttachments((prev) => [...prev, att]);
-      toast.success(`Audio ${f.name} berhasil dilampirkan.`);
     } else {
       const text = await f.text();
       if (text.includes("\u0000")) {
@@ -198,6 +219,7 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
   }
 
   function removeAttachment(idx: number) {
+    if (attachments[idx]?.audio !== undefined) narration.current = null;
     setAttachments((prev) => prev.filter((_, i) => i !== idx));
   }
 
@@ -244,7 +266,9 @@ export function Composer({ fixedTool }: { fixedTool?: string }) {
       if (error) throw error;
       return data.id;
     },
-    onSuccess: (id) => {
+    onSuccess: async (id) => {
+      if (narration.current && userId)
+        await saveNarration(userId, id, narration.current).catch(() => undefined);
       sessionStorage.setItem(autostartKey(id), prompt.trim());
       if (attachments.length > 0) {
         sessionStorage.setItem(autostartAttachmentsKey(id), JSON.stringify(attachments));

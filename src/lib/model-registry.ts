@@ -84,6 +84,19 @@ export const FALLBACK_PRIORITY = [
   "google/gemini-4-hydrogen",
 ] as const;
 
+/**
+ * Lunexa 2.2 route: the light, high-quota Gemini Flash Lite first, then the stable Flash and Hydrogen models.
+ * Only Lunexa runs use this order; every other model keeps FALLBACK_PRIORITY.
+ */
+export const LUNEXA_ROUTE = [
+  "google/gemini-3.1-flash-lite",
+  "google/gemini-3.8-flash",
+  "google/gemini-4-hydrogen",
+] as const;
+export const LUNEXA_PRIMARY = LUNEXA_ROUTE[0];
+/** When every route answered "busy" (429 / quota), Lunexa waits this long and tries the list once more. */
+export const LUNEXA_RETRY_MS = 2500;
+
 /** Used when a plan row has no valid gemini_slug. Not a permanent hardcode: the plan row wins. */
 export const DEFAULT_GEMINI = FALLBACK_PRIORITY[0];
 
@@ -110,9 +123,10 @@ export function buildCandidates(
   hasDirectKey: boolean,
   unavailable: Set<string> = new Set(),
   allowFallback = true,
+  priority: readonly string[] = FALLBACK_PRIORITY,
 ): Candidate[] {
   // A locked model is tried only under its own ID (owner's key, then gateway): never another model.
-  const order = (allowFallback ? [requested, ...FALLBACK_PRIORITY] : [requested]).filter(
+  const order = (allowFallback ? [requested, ...priority] : [requested]).filter(
     (m, i, a) => a.indexOf(m) === i,
   );
   const out: Candidate[] = [];
@@ -243,6 +257,10 @@ export interface RouteState {
   sticky: Candidate | null;
   /** false when the user locked the model: only the requested model is tried. */
   allowFallback: boolean;
+  /** Models tried after the requested one; FALLBACK_PRIORITY unless the run asked for its own order (Lunexa). */
+  priority: readonly string[];
+  /** Extra full passes over the list after every route was busy (rate limit / quota). 0 for normal runs. */
+  busyRetries: number;
   log: (text: string) => void;
 }
 
@@ -250,6 +268,7 @@ export function newRoute(
   requested: string,
   log: (text: string) => void,
   allowFallback = true,
+  options: { priority?: readonly string[]; busyRetries?: number } = {},
 ): RouteState {
   return {
     requested,
@@ -258,6 +277,8 @@ export function newRoute(
     attempts: [],
     sticky: null,
     allowFallback,
+    priority: options.priority ?? FALLBACK_PRIORITY,
+    busyRetries: options.busyRetries ?? 0,
     log,
   };
 }
@@ -302,9 +323,35 @@ export async function withFallback(
   hasDirectKey: boolean,
   run: (c: Candidate) => Promise<string | null>,
   delivered: () => boolean,
+  wait: (ms: number) => Promise<void> = (ms) => new Promise((r) => setTimeout(r, ms)),
+): Promise<void> {
+  for (let pass = 0; ; pass++) {
+    try {
+      return await fallbackPass(route, hasDirectKey, run, delivered);
+    } catch (error) {
+      // Every route was busy: a short pause, then the whole list again (Lunexa only). Nothing was streamed yet.
+      if (pass >= route.busyRetries || delivered() || classifyFailure(error) !== "fallback") throw error;
+      const ms = LUNEXA_RETRY_MS * (pass + 1);
+      route.log(`Semua jalur model sedang sibuk. Menunggu ${ms / 1000} dtk lalu mencoba lagi…`);
+      await wait(ms);
+    }
+  }
+}
+
+async function fallbackPass(
+  route: RouteState,
+  hasDirectKey: boolean,
+  run: (c: Candidate) => Promise<string | null>,
+  delivered: () => boolean,
 ): Promise<void> {
   const unavailable = await unavailableModels();
-  let list = buildCandidates(route.requested, hasDirectKey, unavailable, route.allowFallback);
+  let list = buildCandidates(
+    route.requested,
+    hasDirectKey,
+    unavailable,
+    route.allowFallback,
+    route.priority,
+  );
   if (route.sticky)
     list = [
       route.sticky,
@@ -312,7 +359,7 @@ export async function withFallback(
         (c) => !(c.apiModel === route.sticky!.apiModel && c.transport === route.sticky!.transport),
       ),
     ];
-  const wanted = route.allowFallback ? [route.requested, ...FALLBACK_PRIORITY] : [route.requested];
+  const wanted = route.allowFallback ? [route.requested, ...route.priority] : [route.requested];
   for (const id of unavailable)
     if (wanted.includes(id) && !route.attempts.some((a) => a.model === id))
       route.attempts.push({

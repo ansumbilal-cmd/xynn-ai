@@ -2,6 +2,7 @@ import { motion } from "motion/react";
 import {
   Brain,
   ChevronDown,
+  Clapperboard,
   CircleDot,
   Coins,
   Gem,
@@ -60,6 +61,7 @@ export const MODEL_ICONS: Record<ModelId, LucideIcon> = {
   gemini: Gem,
   sonnet: Brain,
   opus: Workflow,
+  lunexa: Clapperboard,
 };
 export const MODE_ICONS: Record<ModeId, LucideIcon> = {
   auto: Wand2,
@@ -154,6 +156,7 @@ export function ModelSelector({
                 ) : (
                   <p className="label-mono text-muted-foreground">
                     {m.vendor} · {m.slug}
+                    {m.routeNote ? ` · ${m.routeNote}` : ""}
                   </p>
                 )}
               </div>

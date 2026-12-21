@@ -6,6 +6,8 @@ import {
 } from "@lovable.dev/ai-gateway";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
+  LUNEXA_STEPS,
+  OPEN_MODELS,
   gameToolFor,
   getMode,
   getModel,
@@ -27,6 +29,8 @@ import {
 import {
   DEFAULT_GEMINI,
   DirectGoogleError,
+  LUNEXA_PRIMARY,
+  LUNEXA_ROUTE,
   isKnownModel,
   labelOf,
   newRoute,
@@ -46,6 +50,17 @@ import { splitAttachments } from "./run";
 import { pluginPromptFor } from "./plugins.server";
 import { extractAndSaveMemory, loadProjectMemories } from "./memory.server";
 import { runInBackground } from "./background.server";
+import {
+  completedFiles,
+  hasAudioAttachment,
+  lunexaActive,
+  lunexaSection,
+  missingSkills,
+  parseNarrations,
+  READ_SKILL_SYSTEM,
+  readSkillUser,
+  sheetReady,
+} from "./lunexa";
 
 type Emit = (event: BuildEvent) => void;
 type Effort = "low" | "medium" | "high";
@@ -222,7 +237,7 @@ export async function resolveAccess(userId: string): Promise<Access> {
   return {
     planId: plan?.id ?? "free",
     planName: plan?.name ?? "Free",
-    models: plan?.models ?? ["gemini"],
+    models: withOpenModels(plan?.models ?? ["gemini"]),
     geminiSlug: slug,
     geminiLabel: labelOf(slug),
     dailyCredits: plan?.daily_credits ?? 0,
@@ -231,9 +246,19 @@ export async function resolveAccess(userId: string): Promise<Access> {
   };
 }
 
+/** Lunexa 2.2 is open on every plan (Free included) without changing the plans table. */
+export function withOpenModels(models: string[]): string[] {
+  return [...new Set([...models, ...OPEN_MODELS])];
+}
+
+/** Lunexa runs on Gemini 3.1 Flash Lite first, then the stable Flash/Hydrogen route, with one retry when all are busy. */
+export function lunexaRoute(log: (text: string) => void) {
+  return newRoute(LUNEXA_PRIMARY, log, true, { priority: LUNEXA_ROUTE, busyRetries: 2 });
+}
+
 /** May this plan run this model? */
 export function modelAllowed(models: string[], modelId: string): boolean {
-  return models.includes(modelId);
+  return models.includes(modelId) || (OPEN_MODELS as readonly string[]).includes(modelId);
 }
 
 interface Usage {
@@ -459,6 +484,10 @@ async function geminiDirect(
   }
   if (!got) throw new DirectGoogleError(0, "Google returned no text");
   return served;
+}
+
+function lunexaEffort(mode: ModeDef): Effort {
+  return mode.id === "thinking" ? "high" : mode.id === "auto" ? "medium" : "low";
 }
 
 function effortFor(mode: ModeDef): Effort | null {
@@ -941,14 +970,20 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
     slug = chosen.versionId;
   }
   // The router records which model really answered; nothing claims a model before the API confirms it.
-  route = newRoute(slug, (text) => send({ type: "log", text }), chosen?.allowFallback ?? true);
+  if (model.id === "lunexa") slug = LUNEXA_PRIMARY;
+  route =
+    model.id === "lunexa"
+      ? lunexaRoute((text) => send({ type: "log", text }))
+      : newRoute(slug, (text) => send({ type: "log", text }), chosen?.allowFallback ?? true);
   send({
     type: "stage",
     id: "model",
     status: "done",
     detail: chosen
       ? `${model.name} · ${chosen.label} (${chosen.why}) · diminta: ${slug}${chosen.allowFallback ? "" : " · dikunci, tanpa model cadangan"} (model yang memproses dikonfirmasi setelah respons pertama)`
-      : `${model.name} · diminta: ${slug} (model yang memproses dikonfirmasi setelah respons pertama)`,
+      : model.id === "lunexa"
+        ? `${model.name} · jalur: ${LUNEXA_ROUTE.map(labelOf).join(" → ")} (model yang memproses dikonfirmasi setelah respons pertama)`
+        : `${model.name} · diminta: ${slug} (model yang memproses dikonfirmasi setelah respons pertama)`,
   });
 
   // 2. Mode
@@ -959,7 +994,7 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
       { type: "stage", id: "mode", status: "error" },
       "Mode build ini tidak didukung model yang dipilih.",
     );
-  const effort = effortFor(mode);
+  const effort = model.id === "lunexa" ? lunexaEffort(mode) : effortFor(mode);
 
   await settleStaleBuilds(input.userId);
   const { count: running } = await supabaseAdmin
@@ -1174,9 +1209,77 @@ export async function runBuild(input: RunInput, emit: Emit): Promise<void> {
 
     // 3. Multi-Agent Master Architect (Aktif untuk Gemini & semua model)
     let plan: string | null = null;
+    const { request: typed, vault } = splitVault(input.prompt);
+    const typedOnly = typedText(input.prompt);
+    const lunexa = input.kind === "build" && lunexaActive(model.id, typedOnly);
+    let lunexaRules = "";
+    if (lunexa) {
+      // [1/4] Read the skill first: built-in skills, installed SKILL.md and the vault, before any code.
+      send({ type: "lunexa", step: 1, text: LUNEXA_STEPS[1] });
+      send({
+        type: "stage",
+        id: "analysis",
+        status: "active",
+        detail: "Lunexa membaca instruksi skill animasi...",
+      });
+      const routedSkills = routeGeminiSkills(tool, typed, files.length > 0);
+      for (const name of missingSkills(typedOnly, plugins.used))
+        send({
+          type: "log",
+          text: `Skill /${name} belum terpasang, jadi Lunexa memakai aturan animasi bawaannya. Pasang SKILL.md-nya di Plugin Hub agar ikut dibaca.`,
+        });
+      const skillText = [
+        ...routedSkills.map((k) => k.instructions),
+        plugins.section,
+        vault ? `[USER SKILL VAULT]\n${vault}` : "",
+      ]
+        .filter(Boolean)
+        .join("\n\n");
+      const checklist = (
+        await callModel(
+          model,
+          route!,
+          mode.id === "thinking" ? "high" : "low",
+          READ_SKILL_SYSTEM,
+          readSkillUser(typed, skillText),
+          usage,
+          onDelta("membaca skill"),
+        )
+      ).trim();
+      live.tail = "";
+      const names = [
+        ...routedSkills.map((k) => k.name),
+        ...plugins.used.map((n) => `${n} (SKILL.md)`),
+        ...(vault ? ["Skill Vault"] : []),
+      ];
+      send({
+        type: "lunexa",
+        step: 1,
+        text: LUNEXA_STEPS[1],
+        detail: `Skill dibaca: ${names.join(", ")}.`,
+      });
+      if (checklist) send({ type: "log", text: `Checklist skill:\n${checklist}` });
+
+      // [2/4] Audio: the MP3 was sliced in the browser; never blocked on ElevenLabs.
+      send({ type: "lunexa", step: 2, text: LUNEXA_STEPS[2] });
+      const narrations = parseNarrations(input.prompt);
+      const slices = narrations.reduce((n, a) => n + a.segments.length, 0);
+      send({
+        type: "lunexa",
+        step: 2,
+        text: LUNEXA_STEPS[2],
+        detail: narrations.length
+          ? `${narrations.map((n) => n.name).join(", ")}: ${slices} potongan suara → Adegan 1–${slices}.`
+          : hasAudioAttachment(input.prompt)
+            ? "Audio terlampir tapi belum bisa dipotong di browser ini; narasi memakai suara browser (id-ID)."
+            : "Tanpa file audio: narasi memakai suara browser (speechSynthesis, id-ID). Tidak perlu kunci ElevenLabs.",
+      });
+      lunexaRules = lunexaSection(narrations, checklist || null);
+      plan = checklist || null;
+    }
     // Only the deep modes add a planning call: an extra call on every build doubled the run time
-    // and made long runs get cut off ("Sambungan ke server terputus").
-    const shouldPlan = mode.id === "thinking" || mode.id === "agent";
+    // and made long runs get cut off ("Sambungan ke server terputus"). Lunexa's skill read replaces it.
+    const shouldPlan = !lunexa && (mode.id === "thinking" || mode.id === "agent");
 
     if (shouldPlan) {
       send({
@@ -1210,7 +1313,7 @@ Plain text only, concise numbered steps (max 8 steps). No code.`,
       type: "stage",
       id: "analysis",
       status: "done",
-      detail: `${files.length} file (${size.toLocaleString("id-ID")} karakter) dibaca${shouldPlan ? ", blueprint arsitektur selesai disusun" : ""}.`,
+      detail: `${files.length} file (${size.toLocaleString("id-ID")} karakter) dibaca${shouldPlan ? ", blueprint arsitektur selesai disusun" : lunexa ? ", skill animasi dibaca" : ""}.`,
     });
 
     // 4. Autonomous Engineering Execution
@@ -1223,12 +1326,26 @@ Plain text only, concise numbered steps (max 8 steps). No code.`,
     let seen = 0;
     let first = true;
     let buffer = "";
+    let sheetSent = false;
+    let renderStep = false;
+    /** [3/4] sheet.1: the files written so far go to the browser, which draws t=0s / t=1s in a hidden preview. */
+    const sendSheet = (written: BuildFile[]) => {
+      sheetSent = true;
+      const map = new Map(files.map((f) => [f.path, f.content]));
+      for (const f of written) map.set(f.path, f.content);
+      send({ type: "lunexa", step: 3, text: LUNEXA_STEPS[3], detail: "Check test render: sheet.1" });
+      emit({
+        type: "sheet",
+        name: "sheet.1",
+        files: [...map].map(([path, content]) => ({ path, content })),
+      });
+    };
     const write = onDelta("menulis file");
     const text = await callModel(
       model,
       route!,
       effort,
-      systemPrompt(tool, files.length === 0, input.prompt, plugins.section),
+      systemPrompt(tool, files.length === 0, input.prompt, plugins.section + lunexaRules),
       // The vault is already in the system prompt; send it once.
       userPrompt(splitVault(input.prompt).request, files, plan, history, memories),
       usage,
@@ -1249,6 +1366,14 @@ Plain text only, concise numbered steps (max 8 steps). No code.`,
         for (let i = seen; i < headers.length; i++)
           send({ type: "file", path: (headers[i]?.[1] ?? "").trim() });
         seen = headers.length;
+        if (lunexa && !sheetSent) {
+          const done = completedFiles(buffer);
+          if (sheetReady(done)) sendSheet(done);
+        }
+        if (lunexa && sheetSent && !renderStep) {
+          renderStep = true;
+          send({ type: "lunexa", step: 4, text: LUNEXA_STEPS[4] });
+        }
         live.files = seen;
         emit({ type: "progress", chars: live.chars, files: seen, phase: live.phase });
       },
@@ -1326,6 +1451,11 @@ Plain text only, concise numbered steps (max 8 steps). No code.`,
       return [...map].map(([path, content]) => ({ path, content }));
     };
     let merged = merge(files, produced);
+    if (lunexa && !sheetSent) {
+      // The model did not write scene.js first: the test render uses the finished files instead.
+      sendSheet(produced);
+      send({ type: "lunexa", step: 4, text: LUNEXA_STEPS[4] });
+    }
 
     // 7. Quality Inspection & Autonomous Self-Healing Loop
     send({ type: "stage", id: "check", status: "active" });
@@ -1395,6 +1525,13 @@ ${FORMAT_RULES}`,
       detail: `${produced.length} file disimpan ke proyek.`,
     });
 
+    if (lunexa)
+      send({
+        type: "lunexa",
+        step: 4,
+        text: LUNEXA_STEPS[4],
+        detail: "Siap di preview: [Putar Ulang] dan [Export MP4] (MediaRecorder, 60 FPS; WebM bila browser tidak bisa MP4).",
+      });
     // 8. Result
     const seconds = Math.round((Date.now() - started) / 100) / 10;
     const lean: FileChange[] = changes.map(({ path, status, added, removed }) => ({

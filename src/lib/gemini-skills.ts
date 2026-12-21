@@ -240,6 +240,9 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
   ];
 
   // Roblox Story 3D: blocky avatars; takes over from the Kacaurus and DMVTKN looks so styles don't mix.
+  // Slash skills (/roblox, /sims, /garis-pustaka, /lunexa) start the Lunexa pipeline in build.server.ts;
+  // here they pick the closest built-in look. An installed SKILL.md with the same name comes in through Plugin Hub.
+  const slashStory = /(^|\s)\/(sims|garis-pustaka|lunexa)(?![a-z0-9-])/.test(p);
   const roblox =
     p.includes("roblox") ||
     p.includes("blox") ||
@@ -255,7 +258,8 @@ export function routeGeminiSkills(tool: ToolDef, prompt: string, hasFiles: boole
   // 3D Cel-Shaded Storyteller & Animation (Kacaurus / Kuachifiles / Dalang Pelo / Kartun 3D)
   if (
     !roblox &&
-    (p.includes("kacaurus") ||
+    (slashStory ||
+    p.includes("kacaurus") ||
     p.includes("kartun") ||
     p.includes("cartoon") ||
     p.includes("chibi") ||

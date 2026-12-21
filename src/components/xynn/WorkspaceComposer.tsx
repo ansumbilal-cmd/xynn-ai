@@ -26,6 +26,8 @@ import { MODELS, defaultMode, type ModeDef, type ModelDef, type RunKind } from "
 import { GeminiVersionSheet } from "./GeminiVersionSheet";
 import { listPlugins } from "@/lib/plugins.functions";
 import { audioAttachment, isAudioFile } from "@/lib/audio-attachment";
+import { narrationText, type NarrationSegment } from "@/lib/lunexa";
+import { sliceAudioBySilence } from "@/lib/story/audio-slicer";
 import { creditPercent, filterCommands, slashQuery, type SlashCommand } from "@/lib/run";
 import { cn } from "@/lib/utils";
 import { BounceItem } from "./Bounce";
@@ -38,6 +40,8 @@ export interface Attachment {
   image?: string;
   /** Set for an audio file: its length in seconds (the AI gets its name and length, not the sound). */
   audio?: number;
+  /** Set for an audio file the browser could slice at its pauses: kept on this device for the preview. */
+  narration?: { blob: Blob; type: string; segments: NarrationSegment[] };
 }
 
 const KINDS: { id: RunKind; label: string; hint: string }[] = [
@@ -259,7 +263,26 @@ export function WorkspaceComposer(props: {
         continue;
       }
       if (isAudioFile(f)) {
-        next.push(await audioAttachment(f, name));
+        const att: Attachment = await audioAttachment(f, name);
+        // Lunexa: cut the narration at pauses >= 500 ms here in the browser; the AI gets the slice times as text.
+        try {
+          const parts = await sliceAudioBySilence(f, { minSilenceMs: 500 });
+          const segments: NarrationSegment[] = parts.map((p) => ({
+            index: p.index,
+            start: p.startTime,
+            end: p.endTime,
+            duration: p.duration,
+          }));
+          const total = parts.length ? parts[parts.length - 1]!.endTime : att.audio ?? 0;
+          att.content += `\n${narrationText(name, att.audio || total, segments)}`;
+          att.narration = { blob: f, type: f.type || "audio/mpeg", segments };
+          toast.success(`${name}: dipotong jadi ${segments.length} bagian di jeda hening.`);
+        } catch (e) {
+          toast.message(
+            `${name}: audio tidak bisa dipotong otomatis (${e instanceof Error ? e.message : "gagal dibaca"}). Narasi memakai suara browser.`,
+          );
+        }
+        next.push(att);
         continue;
       }
       if (f.type.startsWith("video/")) {

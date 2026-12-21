@@ -116,6 +116,60 @@ const RECORDER = `<script>(function(){
   });
 })();</script>`;
 
+// Lunexa bridges, inert unless used:
+// - window.xynnNarration(): asks the workspace for the narration audio kept on this device; resolves to
+//   { url, segments } or null (published page, nothing kept, or no answer within 2 s).
+// - "xynn-snapshot": captures the canvas right after the animation draws a frame, at the requested seconds
+//   after the first frame (t=0s, t=1s), for the "sheet.1" test render. Hooking requestAnimationFrame keeps
+//   WebGL pixels readable without preserveDrawingBuffer.
+const LUNEXA = `<script>(function(){
+  var narr=null;
+  window.xynnNarration=function(){
+    if(narr) return narr;
+    narr=new Promise(function(resolve){
+      var done=false;
+      function finish(v){ if(!done){ done=true; removeEventListener("message",on); resolve(v); } }
+      function on(e){
+        var d=e.data; if(!d||d.type!=="xynn-narration") return;
+        if(!d.buffer){ finish(null); return; }
+        try{ finish({ url: URL.createObjectURL(new Blob([d.buffer],{type:d.mime||"audio/mpeg"})), segments: d.segments||[] }); }catch(err){ finish(null); }
+      }
+      addEventListener("message",on);
+      try{ parent.postMessage({source:"xynn-preview",type:"narration-request"},"*"); }catch(e){ finish(null); }
+      setTimeout(function(){ finish(null); },2000);
+    });
+    return narr;
+  };
+  var raf=window.requestAnimationFrame.bind(window), first=null, wants=[], frames=[];
+  function grab(t){
+    var list=[].slice.call(document.querySelectorAll("canvas")).filter(function(c){ var r=c.getBoundingClientRect(); return r.width>8&&r.height>8; });
+    if(!list.length) return null;
+    var main=list.reduce(function(a,b){ var ra=a.getBoundingClientRect(), rb=b.getBoundingClientRect(); return rb.width*rb.height>ra.width*ra.height?b:a; });
+    var box=main.getBoundingClientRect(), scale=Math.min(1,540/Math.max(box.width,box.height));
+    var out=document.createElement("canvas"); out.width=Math.round(box.width*scale); out.height=Math.round(box.height*scale);
+    var g=out.getContext("2d"); g.fillStyle="#000"; g.fillRect(0,0,out.width,out.height);
+    list.forEach(function(c){ var r=c.getBoundingClientRect(); try{ g.drawImage(c,(r.left-box.left)*scale,(r.top-box.top)*scale,r.width*scale,r.height*scale); }catch(e){} });
+    return { t:t, dataUrl: out.toDataURL("image/jpeg",0.82), width: out.width, height: out.height };
+  }
+  function check(){
+    if(!wants.length) return;
+    var now=performance.now(); if(first===null) first=now;
+    while(wants.length && now-first>=wants[0]*1000){ var f=grab(wants.shift()); if(f) frames.push(f); }
+    if(!wants.length) parent.postMessage({source:"xynn-preview",type:"snapshot",frames:frames},"*");
+  }
+  window.requestAnimationFrame=function(cb){ return raf(function(ts){ cb(ts); try{ check(); }catch(e){} }); };
+  addEventListener("message",function(e){
+    var d=e.data; if(!d||d.type!=="xynn-snapshot") return;
+    wants=(d.times||[0,1]).slice().sort(function(a,b){return a-b;}); frames=[]; first=null;
+    // A scene that never calls requestAnimationFrame (static canvas) still gets its frames.
+    var start=performance.now();
+    var timer=setInterval(function(){
+      if(!wants.length){ clearInterval(timer); return; }
+      if(performance.now()-start>(wants[wants.length-1]+3)*1000){ if(first===null) first=start; check(); if(wants.length){ wants=[]; parent.postMessage({source:"xynn-preview",type:"snapshot",frames:frames},"*"); } clearInterval(timer); }
+    },250);
+  });
+})();</script>`;
+
 /** Turn the project files into one HTML document that runs inside a sandboxed iframe. */
 export function buildPreviewDoc(files: FileLike[], options: { report?: boolean } = {}): string | null {
   const index = files.find((f) => clean(f.path) === "index.html") ?? files.find((f) => f.path.endsWith(".html"));
@@ -158,7 +212,7 @@ export function buildPreviewDoc(files: FileLike[], options: { report?: boolean }
     return `<script${rest}>\n${code.replace(/<\/script/gi, "<\\/script")}\n</script>`;
   });
 
-  const head = `${options.report ? REPORTER : ""}${RECORDER}<script type="importmap">${JSON.stringify({ imports }).replace(/</g, "\\u003c")}</script>`;
+  const head = `${options.report ? REPORTER : ""}${RECORDER}${LUNEXA}<script type="importmap">${JSON.stringify({ imports }).replace(/</g, "\\u003c")}</script>`;
   if (/<head\b[^>]*>/i.test(html)) return html.replace(/<head\b[^>]*>/i, (tag) => `${tag}${head}`);
   if (/<html\b[^>]*>/i.test(html)) return html.replace(/<html\b[^>]*>/i, (tag) => `${tag}<head>${head}</head>`);
   return `${head}${html}`;
