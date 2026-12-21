@@ -223,3 +223,6 @@ export async function designCharacter(
     throw new StoryError(`Jawaban ${res.model} bukan data karakter yang valid. Coba lagi.`);
   }
 }
+
+// Shared with Animation Studio review (same credits, model routing and refunds).
+export { run as runStoryModel };
