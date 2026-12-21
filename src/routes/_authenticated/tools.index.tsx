@@ -144,6 +144,19 @@ function ToolsPage() {
                   <p className="mt-1 text-sm text-muted-foreground">{c.blurb}</p>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {c.id === "design" ? (
+                    <Link
+                      to="/animation"
+                      className="group block h-full rounded-2xl border border-primary/40 bg-card p-4 shadow-float transition-colors hover:border-primary"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="truncate font-display text-base font-bold">Animation Studio</h3>
+                        <ArrowUpRight className="size-4 shrink-0 text-primary transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5" />
+                      </div>
+                      <p className="mt-1 text-sm text-muted-foreground">Animasi 3D 9:16 dari SceneSpec, render MP4, dan review AI.</p>
+                      <p className="label-mono mt-3 text-muted-foreground">Studio · MP4 1080×1920</p>
+                    </Link>
+                  ) : null}
                   {TOOLS.filter((t) => t.category === c.id).map((t, i) => {
                     const soon = t.kind === "soon";
                     const body = (
