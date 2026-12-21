@@ -18,10 +18,14 @@ import { Button } from "@/components/ui/button";
 import { autostartKey } from "@/components/xynn/Composer";
 import { PublishSheet } from "@/components/xynn/PublishSheet";
 import { ChangeList, LiveCard, ReviewCard } from "@/components/xynn/RunCard";
+import { TestRenderCard } from "@/components/xynn/TestRenderCard";
 import { RobotMascot } from "@/components/xynn/RobotMascot";
 import { UsageSheet } from "@/components/xynn/UsageSheet";
 import { WorkspaceComposer, type Attachment } from "@/components/xynn/WorkspaceComposer";
-import { MODEL_STATE_KEY, useAccess, useCredits, useModelState } from "@/components/xynn/data";
+import { MODEL_STATE_KEY, useAccess, useCredits, useMe, useModelState } from "@/components/xynn/data";
+import { answerNarration } from "@/lib/narration-bridge";
+import { saveNarration } from "@/lib/narration-store";
+import { useSheet } from "@/lib/sheet-store";
 import { activeLabel, parseModelCommand, previewGemini, versionCost } from "@/lib/gemini-versions";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -120,6 +124,20 @@ function Workspace() {
   const [active, setActive] = useState<string | null>(null);
   const [draft, setDraft] = useState("");
   const [previewKey, setPreviewKey] = useState(0);
+  const userId = useMe().data?.id ?? null;
+  const sheet = useSheet(projectId);
+  const previewFrame = useRef<HTMLIFrameElement>(null);
+  // Lunexa narration: the live preview asks for the MP3 kept on this device (window.xynnNarration()).
+  useEffect(() => {
+    const onMessage = (e: MessageEvent) => {
+      const win = previewFrame.current?.contentWindow;
+      const d = e.data as { source?: string; type?: string };
+      if (!win || e.source !== win || d?.source !== "xynn-preview" || d.type !== "narration-request") return;
+      void answerNarration(win, userId, projectId);
+    };
+    window.addEventListener("message", onMessage);
+    return () => window.removeEventListener("message", onMessage);
+  }, [userId, projectId]);
   const [now, setNow] = useState(() => Date.now());
   const started = useRef(false);
   const settled = useRef<string | null>(null);
@@ -223,6 +241,16 @@ function Workspace() {
         finalFiles.push({ name: "vault-instruction.md", content: vaultCustom.trim() });
       }
 
+      // Lunexa: keep the sliced narration on this device so the preview can play it.
+      const narrated = files.find((f) => f.narration);
+      if (narrated?.narration && userId)
+        void saveNarration(userId, projectId, {
+          name: narrated.name,
+          type: narrated.narration.type,
+          blob: narrated.narration.blob,
+          segments: narrated.narration.segments,
+        }).catch(() => toast.message("Audio narasi tidak bisa disimpan di perangkat ini; preview memakai suara browser."));
+
       const ok = startRun({
         projectId,
         prompt: withAttachments(
@@ -245,7 +273,7 @@ function Workspace() {
       setAttachments([]);
       setTab("chat");
     },
-    [projectId, count, queryClient, modelCommand],
+    [projectId, count, queryClient, modelCommand, userId],
   );
 
   useEffect(() => {
@@ -503,6 +531,17 @@ function Workspace() {
                 restored={false}
               />
             ) : null}
+            {sheet ? (
+              <TestRenderCard
+                sheet={sheet}
+                userId={userId}
+                projectId={projectId}
+                onOpenPreview={() => {
+                  setPreviewKey((k) => k + 1);
+                  setTab("preview");
+                }}
+              />
+            ) : null}
             {running ? (
               <LiveCard
                 kind={liveKind}
@@ -599,6 +638,7 @@ function Workspace() {
             doc ? (
               <div className="relative flex min-h-0 flex-1">
                 <iframe
+                  ref={previewFrame}
                   key={previewKey}
                   title="Live preview"
                   sandbox="allow-scripts allow-pointer-lock"

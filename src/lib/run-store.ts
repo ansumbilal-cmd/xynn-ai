@@ -3,6 +3,7 @@ import { useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import type { BuildEvent, RunKind } from "./catalog";
+import { clearSheet, setSheet } from "./sheet-store";
 
 /**
  * AI runs live here, outside any screen, so leaving the workspace and coming back
@@ -88,6 +89,9 @@ function apply(projectId: string, ev: BuildEvent) {
       text: (r.text + ev.text).slice(-TAIL),
       chars: r.chars + ev.text.length,
     }));
+  } else if (ev.type === "sheet") {
+    // Lunexa test render: its files are large and only needed for the card, so they skip the event list.
+    setSheet(projectId, { name: ev.name, files: ev.files });
   } else if (ev.type === "progress" || ev.type === "balance") {
     /* shown from the saved data once the run ends */
   } else {
@@ -108,6 +112,7 @@ export function startRun(input: {
   if (runs.size > 0) return false;
   const { projectId, queryClient } = input;
   failedRuns.delete(projectId);
+  clearSheet(projectId);
   runs.set(projectId, {
     projectId,
     kind: input.kind,

@@ -1,7 +1,11 @@
 // Single source of truth for models, build modes, tools and credit costs.
 // Client-safe: the build server reads the same values, so the UI never shows a cost the server does not charge.
 
-export type ModelId = "astra" | "gemini" | "sonnet" | "opus";
+export type ModelId = "astra" | "gemini" | "sonnet" | "opus" | "lunexa";
+/** Every model ID, for schemas and exhaustive lists. */
+export const MODEL_IDS = ["astra", "gemini", "sonnet", "opus", "lunexa"] as const satisfies readonly ModelId[];
+/** Models open on every plan, whatever the plan row lists. */
+export const OPEN_MODELS: readonly ModelId[] = ["lunexa"];
 export type ModeId = "auto" | "fast" | "thinking" | "agent" | "standard";
 export type ToolKind = "web" | "text" | "soon";
 
@@ -27,6 +31,8 @@ export interface ModelDef {
   /** Mode preselected for new projects: the cheap one, so a build never starts on the costliest setting. */
   defaultMode: ModeId;
   modes: ModeDef[];
+  /** Name shown for the slug when it is a XYNN label, not an API model (the router picks the real model). */
+  routeNote?: string;
 }
 
 export const MODELS: ModelDef[] = [
@@ -171,6 +177,44 @@ export const MODELS: ModelDef[] = [
         points: ["Extended thinking aktif", "Untuk tugas yang paling rumit"],
         cost: 30,
         applied: "Satu kali generate dengan extended thinking (adaptive).",
+      },
+    ],
+  },
+  {
+    id: "lunexa",
+    name: "Lunexa 2.2",
+    vendor: "XYNN Core",
+    slug: "xynn/lunexa-2.2",
+    description:
+      "Engine animasi 3D & render otonom berbasis skill. Tahan limit kuota, membaca audio narasi, dan menampilkan test render bertahap.",
+    strengths: ["3D Story & Animation", "Audio-to-Scene Slicer", "Test Render sheet.1", "Tanpa Limit Kuota"],
+    plan: "Free",
+    defaultMode: "fast",
+    routeNote: "Gemini 3.1 Flash Lite → 3.8 Flash → 4 Hydrogen",
+    modes: [
+      {
+        id: "auto",
+        name: "Auto",
+        tagline: "Lunexa membaca skill lalu menentukan kedalaman sendiri.",
+        points: ["Baca skill → potong audio → test render sheet.1 → render", "Penalaran sedang"],
+        cost: 3,
+        applied: "Tahap baca skill, lalu satu generate dengan penalaran sedang (medium).",
+      },
+      {
+        id: "fast",
+        name: "Fast",
+        tagline: "Prioritas kecepatan dan hemat kuota.",
+        points: ["Baca skill → potong audio → test render sheet.1 → render", "Penalaran ringan"],
+        cost: 2,
+        applied: "Tahap baca skill, lalu satu generate dengan penalaran rendah (low).",
+      },
+      {
+        id: "thinking",
+        name: "Thinking/Pro",
+        tagline: "Rencana adegan lebih dalam.",
+        points: ["Baca skill dengan penalaran tinggi", "Generate dengan penalaran tinggi"],
+        cost: 4,
+        applied: "Tahap baca skill dan generate, keduanya dengan penalaran tinggi (high).",
       },
     ],
   },
@@ -434,5 +478,20 @@ export type BuildEvent =
   | { type: "balance"; balance: number }
   /** The model answered with text instead of files (chat, plan, or a question before building). */
   | { type: "reply"; text: string; asked: boolean }
+  /** Lunexa: step n of 4 of the animation pipeline. */
+  | { type: "lunexa"; step: 1 | 2 | 3 | 4; text: string; detail?: string }
+  /**
+   * Lunexa test render: the files written so far are enough to draw the first frames (t=0s / t=1s).
+   * The browser renders them in a hidden preview and shows "Check test render: sheet.1". Sent live only, not stored.
+   */
+  | { type: "sheet"; name: string; files: { path: string; content: string }[] }
   | { type: "done"; kind: RunKind; files: string[]; changes: FileChange[]; summary: string; issues: string[]; seconds: number; tokensIn: number; tokensOut: number }
   | { type: "error"; message: string; refunded: boolean };
+
+/** The four Lunexa pipeline steps, worded as the chat shows them. */
+export const LUNEXA_STEPS = {
+  1: "[1/4] Membaca instruksi skill animasi...",
+  2: "[2/4] Memotong narasi audio MP3 & memetakan adegan...",
+  3: "[3/4] Menguji frame awal (sheet.1)...",
+  4: "[4/4] Menyusun render 60 FPS & timeline subtitle...",
+} as const;
